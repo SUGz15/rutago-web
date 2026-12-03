@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>RutaGO review</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE: an inbox for routes. IDEA: one trip at a time, its line on the map, approve or send back.
+   LAYOUT: queue on the left, the selected trip's form under it, map on the right; stacked on phones. */
+:root{--ink:#1d2129;--muted:#687080;--line:#e6e8ee;--orange:#E8590C;--route:#5f3dc4;--soft:#f6f7fa;--ok:#2b8a3e;--bad:#c92a2a}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%}
+body{font:15px/1.5 Figtree,system-ui,sans-serif;color:var(--ink);display:grid;grid-template-rows:auto 1fr}
+header{display:flex;align-items:center;gap:12px;padding:10px 16px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.brand{font-weight:800;font-size:22px;letter-spacing:-.01em}.brand span{color:var(--orange)}
+header .sub{color:var(--muted);flex:1}
+header a{color:var(--orange);font-weight:600}
+main{display:grid;grid-template-columns:400px 1fr;min-height:0}
+aside{border-right:1px solid var(--line);overflow-y:auto;min-height:0}
+#map{min-height:0}
+.tabs{display:flex;gap:4px;padding:10px 16px;border-bottom:1px solid var(--line);position:sticky;top:0;background:#fff;z-index:2}
+.tab{border:1px solid var(--line);background:#fff;border-radius:999px;padding:4px 12px;font:600 14px Figtree,sans-serif;cursor:pointer;color:var(--muted)}
+.tab[aria-pressed=true]{background:var(--ink);color:#fff;border-color:var(--ink)}
+.item{padding:10px 16px;border-bottom:1px solid var(--line);cursor:pointer}
+.item:hover{background:var(--soft)}.item[aria-selected=true]{background:#f3f0ff;box-shadow:inset 3px 0 var(--route)}
+.item b{display:block}.item small{color:var(--muted);display:block}
+.empty{padding:16px;color:var(--muted)}
+.form{padding:14px 16px}
+.form h2{margin:0 0 4px;font-size:20px;font-weight:800}
+.meta{color:var(--muted);font-size:14px;margin:0 0 10px}
+label{display:block;font-size:13px;font-weight:600;color:var(--muted);margin-top:8px}
+input,select,textarea{width:100%;font:15px Figtree,sans-serif;padding:7px 9px;border:1px solid #ced4da;border-radius:8px}
+textarea{min-height:60px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:0 10px}
+.btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.btn{font:600 14px Figtree,sans-serif;border-radius:8px;padding:8px 14px;border:1px solid var(--ink);background:var(--ink);color:#fff;cursor:pointer}
+.btn.ok{background:var(--ok);border-color:var(--ok)}.btn.bad{background:#fff;color:var(--bad);border-color:var(--bad)}
+.btn.ghost{background:#fff;color:var(--ink)}
+.btn:disabled{opacity:.5;cursor:default}
+.msg{margin-top:10px;font-size:14px;color:var(--muted)}.msg.err{color:var(--bad)}
+.pill{display:inline-block;font-size:12px;font-weight:600;border-radius:999px;padding:1px 8px;background:var(--soft);color:var(--muted)}
+.pill.pending{background:#fff4e6;color:#d9480f}.pill.approved{background:#ebfbee;color:var(--ok)}.pill.rejected{background:#fff5f5;color:var(--bad)}
+.gate{padding:40px 16px;max-width:460px;margin:0 auto}
+.gate form{display:flex;gap:6px;margin-top:10px}
+@media (max-width:800px){main{grid-template-columns:1fr;grid-template-rows:45vh 1fr}#map{order:-1}aside{border-right:0}}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">Ruta<span>GO</span></div>
+  <div class="sub">Review trips before they go public · <a href="./">Trip viewer</a> · <a href="editor.html">Route editor</a></div>
+  <span id="who"></span>
+</header>
+<main>
+  <aside id="side"><div class="empty">Loading…</div></aside>
+  <div id="map"></div>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+{
+const $ = (id) => document.getElementById(id);
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const MODE = { bus: 'Bus', jeepney: 'Jeepney', uv: 'UV Express', other: 'Other' };
+const MARK_COLOR = { stop: '#2b8a3e', terminal: '#1971c2', rest: '#f08c00', toll: '#862e9c', landmark: '#e8590c', note: '#495057' };
+const SUPA_URL = 'https://ndtkiamabszxnfupmgsk.supabase.co';
+const SUPA_KEY = 'sb_publishable_82434Sko0_lnXYft8q2cRQ_cOqWvHtp';
+const supa = window.supabase.createClient(SUPA_URL, SUPA_KEY);
+const COLS = 'id,kind,title,mode,operator,signboard,fare,from_place,to_place,notes,started_at,distance_m,status,is_public,submitted_at,reviewed_at,uploaded_at,data';
+
+let user = null, admin = false, tab = 'pending', rows = [], selected = null, counts = {}, priv = {};
+
+// --- map ---
+const map = L.map('map').setView([14.55, 121.03], 12);
+L.layerGroup([
+  L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}', { maxNativeZoom: 16, maxZoom: 19, attribution: 'Tiles &copy; Esri' }),
+  L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}', { maxNativeZoom: 16, maxZoom: 19 }),
+]).addTo(map);
+const layer = L.layerGroup().addTo(map), arrows = L.layerGroup().addTo(map);
+let mainLine = null;
+function drawArrows() {
+  arrows.clearLayers(); if (!mainLine) return;
+  const ll = mainLine.getLatLngs(); const STEP = 70; let carry = STEP / 2;
+  for (let i = 1; i < ll.length; i++) {
+    const a = map.latLngToLayerPoint(ll[i - 1]), b = map.latLngToLayerPoint(ll[i]);
+    const len = a.distanceTo(b); if (!len) continue;
+    const ux = (b.x - a.x) / len, uy = (b.y - a.y) / len; let d = carry;
+    while (d <= len) {
+      const cx = a.x + ux * d, cy = a.y + uy * d;
+      const tri = [[cx + ux * 5, cy + uy * 5], [cx - ux * 4 - uy * 3.5, cy - uy * 4 + ux * 3.5], [cx - ux * 4 + uy * 3.5, cy - uy * 4 - ux * 3.5]]
+        .map((p) => map.layerPointToLatLng(L.point(p[0], p[1])));
+      L.polygon(tri, { stroke: false, fillColor: '#fff', fillOpacity: 1, interactive: false }).addTo(arrows);
+      d += STEP;
+    }
+    carry = d - len;
+  }
+}
+map.on('zoomend', drawArrows);
+
+// --- trip data helpers ---
+function hav(a, b) {
+  const R = 6371000, r = Math.PI / 180, dLat = (b[0] - a[0]) * r, dLon = (b[1] - a[1]) * r;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(a[0] * r) * Math.cos(b[0] * r) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+function body(row) { return row.data?.trip || row.data?.route || {}; }
+function track(row) {
+  const t = row.data?.trip;
+  if (t) return (t.points || []).filter((p) => p.t >= (t.startedAt || 0) - 30000 && (p.acc == null || p.acc <= 50)).map((p) => [p.lat, p.lon, p.t]);
+  return (row.data?.route?.line || []).map((c) => [c[0], c[1]]);
+}
+function marks(row) {
+  const t = row.data?.trip;
+  if (t) return (t.marks || []).filter((m) => m.lat != null).map((m) => ({ lat: m.lat, lon: m.lon, kind: m.kind, label: m.label || '', note: m.note || '', t: m.t }));
+  return (row.data?.route?.points || []).filter((p) => p.kind === 'stop').map((p) => ({ lat: p.lat, lon: p.lon, kind: 'stop', label: p.name || '', note: '' }));
+}
+function km(m) { return m == null ? '' : m >= 1000 ? `${(m / 1000).toFixed(1)} km` : `${Math.round(m)} m`; }
+function when(s) { return s ? new Date(s).toLocaleString('en-PH', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : ''; }
+
+/** A recorded ride as route-editor points: stops from the rider's marks, via points to keep the shape. */
+function toEditorRoute(row) {
+  const b = body(row);
+  const base = { id: row.id, title: row.title, signboard: row.signboard || '', mode: row.mode || 'jeepney', fare: row.fare || '',
+    from: row.from_place || '', to: row.to_place || '', notes: row.notes || '' };
+  if (row.data?.route) return { ...base, points: row.data.route.points };
+  const tr = track(row); if (tr.length < 2) return { ...base, points: [] };
+  let total = 0; for (let i = 1; i < tr.length; i++) total += hav(tr[i - 1], tr[i]);
+  const spacing = Math.max(500, total / 20);
+  const ev = [];
+  let run = 0;
+  for (let i = 1; i < tr.length - 1; i++) {
+    run += hav(tr[i - 1], tr[i]);
+    if (run >= spacing) { ev.push({ lat: tr[i][0], lon: tr[i][1], t: tr[i][2], name: '', kind: 'via' }); run = 0; }
+  }
+  const riderStops = marks(row).filter((m) => m.kind === 'stop' || m.kind === 'terminal').sort((a, b) => a.t - b.t);
+  riderStops.forEach((m) => ev.push({ lat: m.lat, lon: m.lon, t: m.t, name: m.label, kind: 'stop' }));
+  // Start and end of the track, unless the rider already marked a stop there.
+  const first = tr[0], last = tr[tr.length - 1];
+  const near = (p, m) => m && hav([p[0], p[1]], [m.lat, m.lon]) < 150;
+  if (!near(first, riderStops[0])) ev.push({ lat: first[0], lon: first[1], t: -Infinity, name: row.from_place || 'Start', kind: 'stop' });
+  if (!near(last, riderStops[riderStops.length - 1])) ev.push({ lat: last[0], lon: last[1], t: Infinity, name: row.to_place || 'End', kind: 'stop' });
+  ev.sort((a, b) => a.t - b.t);
+  const stops = ev.filter((e) => e.kind === 'stop');
+  const keep = ev.filter((e) => e.kind === 'stop' || !stops.some((s) => hav([s.lat, s.lon], [e.lat, e.lon]) < 150));
+  return { ...base, points: keep.map((e) => ({ lat: +e.lat.toFixed(6), lon: +e.lon.toFixed(6), name: e.name, kind: e.kind })) };
+}
+
+// --- screens ---
+function gate(html) { $('side').innerHTML = `<div class="gate">${html}</div>`; layer.clearLayers(); arrows.clearLayers(); }
+function signInScreen(text) {
+  gate(`<h2 style="margin:0">Admin sign-in</h2><p class="meta">${esc(text || 'Only the RutaGO admin can review trips.')}</p>
+    <form id="signin"><input type="email" id="email" required placeholder="Admin email" aria-label="Email"><button class="btn">Send link</button></form>
+    <p class="msg" id="gmsg"></p>`);
+  $('signin').onsubmit = async (e) => {
+    e.preventDefault();
+    const email = $('email').value.trim();
+    const { error } = await supa.auth.signInWithOtp({ email, options: { emailRedirectTo: location.origin + location.pathname, shouldCreateUser: false } });
+    $('gmsg').textContent = error ? `Couldn't send the link: ${error.message}` : `Check ${email} for a sign-in link. Open it on this device.`;
+  };
+}
+function renderWho() {
+  $('who').innerHTML = user ? `<span class="meta">${esc(user.email)}</span> <button class="btn ghost" id="out">Sign out</button>` : '';
+  if (user) $('out').onclick = () => supa.auth.signOut();
+}
+
+async function loadCounts() {
+  counts = {};
+  for (const s of ['pending', 'approved', 'rejected']) {
+    const { count } = await supa.from('trips').select('id', { count: 'exact', head: true }).eq('status', s);
+    counts[s] = count ?? 0;
+  }
+}
+async function load(keep) {
+  const q = supa.from('trips').select(COLS).eq('status', tab);
+  const { data, error } = await (tab === 'pending' ? q.order('submitted_at', { ascending: false, nullsFirst: false }) : q.order('reviewed_at', { ascending: false, nullsFirst: false }));
+  if (error) { gate(`<p class="msg err">Couldn't load trips: ${esc(error.message)}</p>`); return; }
+  rows = data; priv = {};
+  if (rows.length) {
+    const p = await supa.from('trip_private').select('trip_id,sender_name,sender_contact,review_note').in('trip_id', rows.map((r) => r.id));
+    (p.data || []).forEach((x) => (priv[x.trip_id] = x));
+  }
+  await loadCounts();
+  if (!keep || !rows.some((r) => r.id === selected)) selected = rows[0]?.id ?? null;
+  render();
+}
+function render() {
+  const tabs = ['pending', 'approved', 'rejected'].map((s) =>
+    `<button class="tab" data-tab="${s}" aria-pressed="${s === tab}">${s[0].toUpperCase() + s.slice(1)} (${counts[s] ?? 0})</button>`).join('');
+  const list = rows.length ? rows.map((r) => `<div class="item" tabindex="0" data-id="${esc(r.id)}" aria-selected="${r.id === selected}">
+      <b>${esc(r.title)}</b>
+      <small>${esc(MODE[r.mode] || r.mode || '')}${r.signboard ? ` · "${esc(r.signboard)}"` : ''} · ${r.kind === 'drawn' ? 'drawn' : 'recorded'} ${esc(km(r.distance_m))}</small>
+      <small>${priv[r.id]?.sender_name ? `From ${esc(priv[r.id].sender_name)} · sent ${esc(when(r.submitted_at))}` : `Uploaded ${esc(when(r.uploaded_at))}`}</small>
+    </div>`).join('') : `<div class="empty">${tab === 'pending' ? 'Nothing waiting for review.' : 'No trips here.'}</div>`;
+  $('side').innerHTML = `<div class="tabs">${tabs}</div>${list}<div id="form"></div>`;
+  renderForm(); drawMap();
+}
+function renderForm() {
+  const r = rows.find((x) => x.id === selected); const el = $('form');
+  if (!r) { el.innerHTML = ''; return; }
+  const m = marks(r), pv = priv[r.id] || {};
+  el.innerHTML = `<div class="form" style="border-top:1px solid var(--line)">
+    <span class="pill ${esc(r.status)}">${esc(r.status)}${r.is_public ? ' · public' : ''}</span>
+    <h2>${esc(r.title)}</h2>
+    <p class="meta">${pv.sender_name ? `Sent by <b>${esc(pv.sender_name)}</b>${pv.sender_contact ? ` (${esc(pv.sender_contact)})` : ''} · ${esc(when(r.submitted_at))}<br>` : ''}
+      Ridden ${esc(when(r.started_at))} · ${esc(km(r.distance_m))} · ${track(r).length} GPS points · ${m.length} marks</p>
+    <label for="f-title">Trip name</label><input id="f-title" value="${esc(r.title)}">
+    <div class="grid2">
+      <div><label for="f-mode">Vehicle</label><select id="f-mode">${Object.entries(MODE).map(([k, v]) => `<option value="${k}" ${k === r.mode ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
+      <div><label for="f-fare">Fare</label><input id="f-fare" value="${esc(r.fare)}"></div>
+    </div>
+    <label for="f-signboard">Signboard</label><input id="f-signboard" value="${esc(r.signboard)}">
+    <div class="grid2">
+      <div><label for="f-from">From</label><input id="f-from" value="${esc(r.from_place)}"></div>
+      <div><label for="f-to">To</label><input id="f-to" value="${esc(r.to_place)}"></div>
+    </div>
+    <label for="f-operator">Company / cooperative</label><input id="f-operator" value="${esc(r.operator)}">
+    <label for="f-notes">Rider's notes</label><textarea id="f-notes">${esc(r.notes)}</textarea>
+    <label for="f-review">Review note (only you see this)</label><input id="f-review" value="${esc(pv.review_note)}" placeholder="e.g. Checked against the jeep's signboard">
+    <div class="btns">
+      ${r.status !== 'approved' ? '<button class="btn ok" id="approve">Approve and publish</button>' : ''}
+      ${r.status !== 'rejected' ? '<button class="btn bad" id="reject">Reject</button>' : ''}
+      ${r.status !== 'pending' ? '<button class="btn ghost" id="back">Back to pending</button>' : ''}
+      <button class="btn ghost" id="save">Save changes</button>
+    </div>
+    <div class="btns">
+      <button class="btn ghost" id="edit">Open in route editor</button>
+      <label class="btn ghost" style="margin:0;color:var(--ink);font-size:14px">Replace with edited route file<input type="file" id="replace" accept=".json,application/json" hidden></label>
+      ${r.status === 'rejected' ? '<button class="btn bad" id="del">Delete for good</button>' : ''}
+    </div>
+    <p class="msg" id="fmsg"></p>
+    ${m.length ? `<label>Marks</label><ol style="padding-left:20px;margin:4px 0">${m.map((x) => `<li>${esc(x.kind)}${x.label ? ` – ${esc(x.label)}` : ''}${x.note ? ` <span class="meta">(${esc(x.note)})</span>` : ''}</li>`).join('')}</ol>` : ''}
+  </div>`;
+}
+function drawMap() {
+  layer.clearLayers(); arrows.clearLayers(); mainLine = null;
+  const r = rows.find((x) => x.id === selected); if (!r) return;
+  const tr = track(r).map((p) => [p[0], p[1]]);
+  if (tr.length > 1) {
+    L.polyline(tr, { color: '#fff', weight: 14, opacity: 0.9, interactive: false }).addTo(layer);
+    mainLine = L.polyline(tr, { color: '#5f3dc4', weight: 10, dashArray: r.kind === 'drawn' ? '14 10' : null }).addTo(layer);
+    L.circleMarker(tr[0], { radius: 8, color: '#fff', weight: 3, fillColor: '#2b8a3e', fillOpacity: 1 }).bindTooltip('Start').addTo(layer);
+    L.circleMarker(tr[tr.length - 1], { radius: 8, color: '#fff', weight: 3, fillColor: '#e03131', fillOpacity: 1 }).bindTooltip('End').addTo(layer);
+    map.fitBounds(L.latLngBounds(tr), { padding: [40, 40] });
+    drawArrows();
+  }
+  marks(r).forEach((m) => L.circleMarker([m.lat, m.lon], { radius: 7, color: '#fff', weight: 2, fillColor: MARK_COLOR[m.kind] || '#495057', fillOpacity: 1 })
+    .bindPopup(`<b>${esc(m.label || m.kind)}</b>${m.note ? `<br>${esc(m.note)}` : ''}`).addTo(layer));
+}
+
+// --- actions ---
+function msg(text, err) { const el = $('fmsg'); if (el) { el.textContent = text; el.className = 'msg' + (err ? ' err' : ''); } }
+function edits(r) {
+  const v = (id) => $(id).value.trim();
+  const f = { title: v('f-title') || r.title, mode: v('f-mode'), fare: v('f-fare'), signboard: v('f-signboard'), from: v('f-from'), to: v('f-to'), operator: v('f-operator'), notes: v('f-notes') };
+  const data = structuredClone(r.data);
+  const b = data.trip || data.route;
+  if (b) Object.assign(b, data.trip ? f : { title: f.title, mode: f.mode, fare: f.fare, signboard: f.signboard, from: f.from, to: f.to, notes: f.notes });
+  return {
+    title: f.title, mode: f.mode, fare: f.fare || null, signboard: f.signboard || null, from_place: f.from || null, to_place: f.to || null,
+    operator: f.operator || null, notes: f.notes || null, data, updated_at: new Date().toISOString(),
+  };
+}
+async function save(r, extra, done) {
+  const btns = document.querySelectorAll('#form .btn'); btns.forEach((b) => (b.disabled = true));
+  const note = $('f-review').value.trim() || null;
+  let { error } = await supa.from('trips').update({ ...edits(r), ...extra }).eq('id', r.id);
+  if (!error && note !== ((priv[r.id] && priv[r.id].review_note) || null)) {
+    ({ error } = await supa.from('trip_private').upsert({ trip_id: r.id, review_note: note, updated_at: new Date().toISOString() }, { onConflict: 'trip_id' }));
+  }
+  btns.forEach((b) => (b.disabled = false));
+  if (error) return msg(`Couldn't save: ${error.message}`, true);
+  await load(true); msg(done);
+}
+document.addEventListener('click', async (e) => {
+  const t = e.target.closest('.tab'); if (t) { tab = t.dataset.tab; await load(false); return; }
+  const it = e.target.closest('.item'); if (it) { selected = it.dataset.id; render(); return; }
+  const r = rows.find((x) => x.id === selected); if (!r) return;
+  const now = new Date().toISOString();
+  if (e.target.id === 'approve') return save(r, { status: 'approved', is_public: true, reviewed_at: now }, 'Approved. It now shows in the public trip viewer.');
+  if (e.target.id === 'reject') return save(r, { status: 'rejected', is_public: false, reviewed_at: now }, 'Rejected. It stays private.');
+  if (e.target.id === 'back') return save(r, { status: 'pending', is_public: false, reviewed_at: null }, 'Moved back to pending and hidden from the public.');
+  if (e.target.id === 'save') return save(r, {}, 'Saved.');
+  if (e.target.id === 'del') {
+    if (!window.confirm('Delete this trip for good? This cannot be undone.')) return;
+    const { error } = await supa.from('trips').delete().eq('id', r.id);
+    if (error) return msg(`Couldn't delete: ${error.message}`, true);
+    return load(false);
+  }
+  if (e.target.id === 'edit') {
+    const KEY = 'rutago.editor.draft.v1';
+    try {
+      const old = JSON.parse(localStorage.getItem(KEY) || 'null');
+      if (old && old.points && old.points.length && old.id !== r.id && !window.confirm('This replaces the route that is open in the route editor. Continue?')) return;
+      localStorage.setItem(KEY, JSON.stringify(toEditorRoute(r)));
+    } catch { return msg("Couldn't open the editor in this browser.", true); }
+    window.open('editor.html', '_blank');
+    msg('Opened in the route editor. Fix the line there, click Save route, then come back and use "Replace with edited route file".');
+  }
+});
+document.addEventListener('change', async (e) => {
+  if (e.target.id !== 'replace') return;
+  const r = rows.find((x) => x.id === selected); const f = e.target.files[0]; e.target.value = '';
+  if (!r || !f) return;
+  let file;
+  try { file = JSON.parse(await f.text()); } catch { return msg('That file is not a RutaGO route file.', true); }
+  if (file.format !== 'rutago-route' || !file.route || !Array.isArray(file.route.line) || file.route.line.length < 2) return msg('That file is not a RutaGO route file.', true);
+  file.route.id = r.id;
+  file.original = r.data.original || r.data; // keep the rider's recording
+  const { error } = await supa.from('trips').update({
+    kind: 'drawn', data: file, distance_m: file.route.distanceM ?? r.distance_m, title: file.route.title || r.title,
+    signboard: file.route.signboard || r.signboard, fare: file.route.fare || r.fare, from_place: file.route.from || r.from_place,
+    to_place: file.route.to || r.to_place, mode: file.route.mode || r.mode, updated_at: new Date().toISOString(),
+  }).eq('id', r.id);
+  if (error) return msg(`Couldn't replace: ${error.message}`, true);
+  await load(true); msg('Replaced with your edited route. The rider\'s recording is kept with it.');
+});
+document.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches('.item')) e.target.click(); });
+
+// --- start ---
+async function start(session) {
+  user = session ? session.user : null; renderWho();
+  if (!user) return signInScreen();
+  const { data } = await supa.rpc('is_admin'); admin = data === true;
+  if (!admin) return gate(`<h2 style="margin:0">Not an admin</h2><p class="meta">${esc(user.email)} can't review trips. Sign out and use the admin email.</p>`);
+  await load(false);
+}
+let started; // undefined until the first auth event
+supa.auth.onAuthStateChange((_ev, session) => {
+  const id = session ? session.user.id : null;
+  if (id === started) return; started = id; start(session);
+});
+window.RutaGOReview = { toEditorRoute, rows: () => rows };
+}
+</script>
+</body>
+</html>

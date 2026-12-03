@@ -31,6 +31,11 @@ aside{border-right:1px solid var(--line);overflow-y:auto;min-height:0}
 .sw{width:10px;border-radius:5px}
 .trip b{display:block;font-weight:800}.trip small{color:var(--muted);display:block}
 .empty{color:var(--muted);padding:6px 2px}
+.views{display:flex;gap:4px;margin:0 0 10px}
+.views button{border:1px solid var(--line);background:#fff;border-radius:999px;padding:3px 12px;font:600 13px Figtree,sans-serif;color:var(--muted);cursor:pointer}
+.views button[aria-pressed=true]{background:var(--ink);color:#fff;border-color:var(--ink)}
+.variants{margin:6px 0 0;padding-left:18px}.variants li{margin:4px 0}
+.hint{background:#fff4e6;border-radius:8px;padding:8px 10px;font-size:14px;margin-top:8px}
 .title{font-size:26px;font-weight:800;line-height:1.1;margin:0 0 6px}
 .chips{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
 .chip{background:var(--soft);border-radius:999px;padding:3px 10px;font-size:13px}
@@ -68,7 +73,7 @@ body.dragging .drop{display:grid}
 </header>
 <main>
   <aside>
-    <div class="sect"><h2>Trips</h2><div id="list"></div></div>
+    <div class="sect"><div class="views" role="group" aria-label="Show"><button data-view="trips" aria-pressed="true">Trips</button><button data-view="routes" aria-pressed="false">Routes</button></div><div id="list"></div></div>
     <div id="detail"></div>
   </aside>
   <div id="map"></div>
@@ -76,6 +81,7 @@ body.dragging .drop{display:grid}
 <div class="drop">Drop trip files to open them</div>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script src="merge.js"></script>
 <script>
 {
 const MARK = {
@@ -300,17 +306,90 @@ function renderDetail() {
 }
 function sharing(t) {
   const c = cloud[t.id];
-  if (!c) return '<p class="note">Not in RutaGO cloud yet. Sign in and upload to share it.</p>';
-  if (!c.mine) return '<p class="note">Shared publicly by another rider.</p>';
+  if (!c) return '<p class="note">Not in RutaGO cloud yet. Send it from the RutaGO Mapper app, or sign in and upload it here.</p>';
+  const review = isAdmin ? ' <a href="review.html" style="color:var(--orange);font-weight:600">Review</a>' : '';
+  if (c.status === 'pending') return `<p class="note"><b style="color:#d9480f">Waiting for review</b>: RutaGO checks every trip before it is public.${review}</p>`;
+  if (c.status === 'rejected') return `<p class="note"><b style="color:#c92a2a">Not approved</b>: this trip stays private.${review}</p>`;
+  if (!isAdmin) return c.public
+    ? '<p class="note"><b style="color:#2b8a3e">Public</b>: anyone with the viewer can see this trip.</p>'
+    : '<p class="note"><b>Private</b>: only you can see this trip.</p>';
   return c.public
     ? `<p class="note"><b style="color:#2b8a3e">Public</b>: anyone with the viewer can see this trip.</p><button class="btn ghost" data-share="0" data-id="${esc(t.id)}">Make private</button>`
     : `<p class="note"><b>Private</b>: only you can see this trip.</p><button class="btn ghost" data-share="1" data-id="${esc(t.id)}">Make public</button>`;
 }
-function render() { renderList(); renderDetail(); draw(); }
+function render() {
+  document.querySelectorAll('[data-view]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.view === view)));
+  if (view === 'routes') { routes = window.RutaGOMerge ? RutaGOMerge.buildRoutes(trips, (t) => clean(t).map((p) => [p.lat, p.lon])) : []; renderRouteList(); renderRouteDetail(); drawRoutes(); return; }
+  renderList(); renderDetail(); draw();
+}
+
+// --- routes: trips with the same vehicle and signboard, merged (see merge.js) ---
+let view = 'trips', routes = [], selRoute = null;
+function renderRouteList() {
+  const el = document.getElementById('list');
+  if (!routes.length) { el.innerHTML = '<p class="empty">No routes yet. Routes appear when trips are loaded.</p>'; return; }
+  el.innerHTML = routes.map((r, i) => {
+    const drawn = r.trips.filter((t) => t.drawn).length, rides = r.trips.length - drawn;
+    return `<div class="trip route ${r.key === selRoute ? 'on' : ''}" tabindex="0" data-route="${esc(r.key)}">
+      <span class="sw" style="background:${COLORS[i % COLORS.length]}"></span>
+      <div><b>${esc(r.title)}</b><small>${esc(MODE[r.mode] || r.mode || '')} · ${km(r.lengthM)}${r.fares.length ? ` · ₱${esc(r.fares.join(' / ₱'))}` : ''}</small>
+      <small>${rides} ride${rides === 1 ? '' : 's'}${drawn ? ` + ${drawn} drawn` : ''}${r.variants.some((v) => v.notes[0] !== 'Same road as the main line.') ? ' · has variants' : ''}</small></div></div>`;
+  }).join('') + (selRoute ? '<button class="btn ghost" id="allroutes" style="margin-top:8px">Show all routes</button>' : '');
+}
+function renderRouteDetail() {
+  const el = document.getElementById('detail');
+  const r = routes.find((x) => x.key === selRoute);
+  if (!r) { el.innerHTML = routes.length ? '<div class="sect"><p class="note">Trips with the same vehicle and signboard are merged into one route. Pick a route to see its stops and how the trips differ.</p></div>' : ''; return; }
+  const main = r.trips.find((t) => t.id === r.mainTripId);
+  el.innerHTML = `<div class="sect">
+    <h1 class="title">${esc(r.title)}</h1>
+    <div class="chips"><span class="chip">${esc(MODE[r.mode] || r.mode || '')}</span>${r.fares.map((f) => `<span class="chip">Fare ₱${esc(f)}</span>`).join('')}<span class="chip">${km(r.lengthM)}</span></div>
+    ${r.from || r.to ? `<div class="note">${esc(r.from || '?')} → ${esc(r.to || '?')}</div>` : ''}
+    ${r.hints.map((h) => `<p class="hint">${esc(h)}</p>`).join('')}
+  </div>
+  <div class="sect"><h2>Stops riders marked</h2>
+    ${r.stops.length ? `<ol class="stops">${r.stops.map((s) => `<li class="stop"><time></time><span class="dot" style="background:${s.kind === 'terminal' ? '#1971c2' : '#2f9e44'}"></span>
+      <div><b>${esc(s.label || (s.kind === 'terminal' ? 'Terminal' : 'Stop'))}</b><small>Marked on ${s.count} of ${r.trips.length} trip${r.trips.length === 1 ? '' : 's'}${s.notes.length ? ' · ' + esc(s.notes.join(' · ')) : ''}</small></div></li>`).join('')}</ol>` : '<p class="note">No stops marked yet.</p>'}
+  </div>
+  <div class="sect"><h2>Trips in this route</h2>
+    <p class="note">Main line: <b>${esc(main ? main.title : '')}</b>${main && main.drawn ? ' (drawn)' : ''}, the trip that agrees most with the others.</p>
+    ${r.variants.length ? `<ul class="variants">${r.variants.map((v) => `<li><a href="#" data-open="${esc(v.tripId)}">${esc(v.title)}</a>: ${v.notes.map(esc).join(' ')}</li>`).join('')}</ul>` : '<p class="note">Only one trip so far. Another ride on this route will show how it compares.</p>'}
+  </div>`;
+}
+function drawRoutes() {
+  layer.clearLayers(); arrowLayer.clearLayers(); selectedLine = null;
+  const bounds = [];
+  routes.forEach((r, i) => {
+    const on = r.key === selRoute;
+    if (selRoute && !on) return;
+    if (on) L.polyline(r.line, { color: '#fff', weight: 14, opacity: 0.95 }).addTo(layer);
+    const line = L.polyline(r.line, { color: on ? '#5f3dc4' : COLORS[i % COLORS.length], weight: on ? 10 : 5, opacity: 0.9 }).addTo(layer);
+    line.on('click', () => { selRoute = r.key; render(); });
+    bounds.push(...r.line);
+    if (!on) return;
+    selectedLine = line;
+    r.variants.forEach((v) => v.lines.forEach((ln) => {
+      L.polyline(ln, { color: '#fff', weight: 10, opacity: 0.9 }).addTo(layer);
+      L.polyline(ln, { color: '#E8590C', weight: 6, dashArray: v.drawn ? '8 8' : null }).bindPopup(`<b>${esc(v.title)}</b><br>${esc(v.notes.join(' '))}`).addTo(layer);
+      bounds.push(...ln);
+    }));
+    r.stops.forEach((s) => L.circleMarker([s.lat, s.lon], { radius: 7, color: '#fff', weight: 2, fillColor: s.kind === 'terminal' ? '#1971c2' : '#2f9e44', fillOpacity: 1 })
+      .bindPopup(`<b>${esc(s.label || 'Stop')}</b><br>Marked on ${s.count} of ${r.trips.length} trips`).addTo(layer));
+  });
+  if (bounds.length) map.fitBounds(bounds, { padding: [30, 30] });
+  if (selectedLine) drawArrows(selectedLine, arrowLayer, map);
+}
 
 // --- events ---
 document.getElementById('files').addEventListener('change', (e) => { openFiles([...e.target.files]); e.target.value = ''; });
 document.addEventListener('click', (e) => {
+  const v = e.target.closest('[data-view]');
+  if (v) { view = v.dataset.view; render(); return; }
+  const rt = e.target.closest('.route[data-route]');
+  if (rt) { selRoute = rt.dataset.route; render(); return; }
+  if (e.target.id === 'allroutes') { selRoute = null; render(); return; }
+  const open = e.target.closest('[data-open]');
+  if (open) { e.preventDefault(); view = 'trips'; selected = open.dataset.open; render(); return; }
   const trip = e.target.closest('.trip');
   if (trip) { selected = trip.dataset.id; render(); return; }
   if (e.target.id === 'all') { selected = null; render(); return; }
@@ -319,7 +398,7 @@ document.addEventListener('click', (e) => {
   const stop = e.target.closest('.stop[data-mark]');
   if (stop && markRefs[stop.dataset.mark]) { const m = markRefs[stop.dataset.mark]; map.setView(m.getLatLng(), 17); m.openPopup(); }
 });
-document.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches('.trip,.stop')) e.target.click(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches('.trip,.stop,.route')) e.target.click(); });
 let depth = 0;
 addEventListener('dragenter', (e) => { e.preventDefault(); depth++; document.body.classList.add('dragging'); });
 addEventListener('dragleave', () => { if (--depth <= 0) { depth = 0; document.body.classList.remove('dragging'); } });
@@ -334,7 +413,7 @@ render();
 const SUPA_URL = 'https://ndtkiamabszxnfupmgsk.supabase.co';
 const SUPA_KEY = 'sb_publishable_82434Sko0_lnXYft8q2cRQ_cOqWvHtp';
 const supa = window.supabase ? window.supabase.createClient(SUPA_URL, SUPA_KEY) : null;
-let user = null;
+let user = null, isAdmin = false;
 
 function rowFor(t) {
   const pts = clean(t);
@@ -353,28 +432,32 @@ async function uploadAll() {
   cloudMsg(`Uploading ${list.length} trips…`);
   const { error } = await supa.from('trips').upsert(list.map(rowFor), { onConflict: 'id' });
   if (error) return cloudMsg(`Upload failed: ${error.message}`);
-  cloudMsg(`Uploaded ${list.length} trips to RutaGO cloud.`);
+  cloudMsg(isAdmin ? `Uploaded ${list.length} trips to RutaGO cloud.` : `Uploaded ${list.length} trips. RutaGO checks them before they are public.`);
   await loadCloud();
 }
 async function loadCloud() {
-  const { data, error } = await supa.from('trips').select('id,user_id,is_public,data').order('started_at', { ascending: false });
+  const { data, error } = await supa.from('trips').select('id,user_id,is_public,status,data').order('started_at', { ascending: false });
   if (error) return cloudMsg(`Couldn't load cloud trips: ${error.message}`);
   let n = 0;
   data.forEach((row) => {
-    cloud[row.id] = { public: row.is_public, mine: !!user && row.user_id === user.id };
+    // Trips sent from the app are stored as "app-<trip id>"; the viewer knows them by the trip id.
+    const key = (row.data && ((row.data.trip && row.data.trip.id) || (row.data.route && row.data.route.id))) || row.id;
+    cloud[key] = { row: row.id, status: row.status, public: row.is_public && row.status === 'approved', mine: !!user && row.user_id === user.id };
     try { n += addFileText(JSON.stringify(row.data)); } catch { /* skip */ }
   });
   if (n && !selected) selected = trips[0].id;
   if (n) persist();
   render();
-  const mine = data.filter((r) => user && r.user_id === user.id).length, pub = data.filter((r) => r.is_public).length;
-  cloudMsg(user ? `${mine} of your trips in the cloud · ${pub} public.` : `${pub} public trips.`);
+  const mine = data.filter((r) => user && r.user_id === user.id).length, pub = data.filter((r) => r.is_public && r.status === 'approved').length;
+  const waiting = data.filter((r) => r.status === 'pending').length;
+  cloudMsg(isAdmin ? `${pub} public · ${waiting} waiting for review.` : user ? `${mine} of your trips in the cloud · ${pub} public.` : `${pub} public trips.`);
 }
 async function setPublic(id, on) {
   if (on && !window.confirm('Make this trip public? Anyone with the viewer will see its exact line, including where you got on and off.')) return;
-  const { error } = await supa.from('trips').update({ is_public: on }).eq('id', id);
+  const c = cloud[id];
+  const { error } = await supa.from('trips').update(on ? { is_public: true, status: 'approved', reviewed_at: new Date().toISOString() } : { is_public: false }).eq('id', c.row);
   if (error) return cloudMsg(`Couldn't change sharing: ${error.message}`);
-  cloud[id].public = on; render();
+  c.public = on; if (on) c.status = 'approved'; render();
   cloudMsg(on ? 'Trip is now public.' : 'Trip is private again.');
 }
 function cloudMsg(text) { const el = document.getElementById('cloudmsg'); if (el) el.textContent = text; }
@@ -383,6 +466,7 @@ function renderCloud() {
   if (!supa) { el.innerHTML = '<span class="cloudmsg">Cloud unavailable (no internet?)</span>'; return; }
   if (user) {
     el.innerHTML = `<span>Signed in as <b>${esc(user.email)}</b></span>
+      ${isAdmin ? '<a class="btn ghost" href="review.html" style="text-decoration:none">Review trips</a>' : ''}
       <button class="btn" id="upload">Upload to RutaGO cloud</button>
       <button class="btn ghost" id="signout">Sign out</button><span class="cloudmsg" id="cloudmsg"></span>`;
     document.getElementById('upload').onclick = uploadAll;
@@ -403,8 +487,11 @@ if (supa) {
   supa.auth.onAuthStateChange((_event, session) => {
     const next = session ? session.user : null;
     const changed = (next && next.id) !== (user && user.id);
-    user = next; renderCloud();
-    if (changed) loadCloud();
+    user = next;
+    if (!changed) { renderCloud(); return; }
+    (user ? supa.rpc('is_admin') : Promise.resolve({ data: false })).then(({ data }) => {
+      isAdmin = data === true; renderCloud(); loadCloud();
+    });
   });
 }
 renderCloud();
