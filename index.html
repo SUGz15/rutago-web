@@ -1,0 +1,422 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RutaGO trips</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a transit diagram you can study. IDEA: each trip reads like a train line, stops in order.
+   PICTURE: the street map with the route; beside it, the stop line. COLOUR: white, RutaGO orange, route purple.
+   TYPE: Figtree 800 for names, 400 for text. LAYOUT: list + trip line on the left, map on the right; stacked on phones. */
+:root{--bg:#fff;--ink:#1d2129;--muted:#687080;--line:#e6e8ee;--orange:#E8590C;--route:#5f3dc4;--soft:#f6f7fa}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%}
+body{font:15px/1.5 Figtree,system-ui,sans-serif;color:var(--ink);background:var(--bg);display:grid;grid-template-rows:auto 1fr}
+header{display:flex;align-items:center;gap:12px;padding:10px 16px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.brand{font-weight:800;font-size:22px;letter-spacing:-.01em}.brand span{color:var(--orange)}
+header .sub{color:var(--muted);flex:1}
+.btn{font:600 15px Figtree,sans-serif;border:2px solid var(--orange);background:var(--orange);color:#fff;border-radius:10px;padding:8px 14px;cursor:pointer;min-height:40px}
+.btn.ghost{background:#fff;color:var(--orange)}
+.btn:focus-visible,.trip:focus-visible,.stop:focus-visible{outline:3px solid #ffd8a8;outline-offset:2px}
+main{display:grid;grid-template-columns:380px 1fr;min-height:0}
+aside{border-right:1px solid var(--line);overflow-y:auto;min-height:0}
+#map{min-height:0;background:#f2efe9}
+.sect{padding:14px 16px;border-bottom:1px solid var(--line)}
+.sect h2{font-size:13px;color:var(--muted);font-weight:600;margin:0 0 8px}
+.trip{display:grid;grid-template-columns:10px 1fr;gap:10px;padding:10px;border-radius:10px;cursor:pointer;border:1px solid transparent}
+.trip:hover{background:var(--soft)}.trip.on{border-color:var(--route);background:#f3f0ff}
+.sw{width:10px;border-radius:5px}
+.trip b{display:block;font-weight:800}.trip small{color:var(--muted);display:block}
+.empty{color:var(--muted);padding:6px 2px}
+.title{font-size:26px;font-weight:800;line-height:1.1;margin:0 0 6px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
+.chip{background:var(--soft);border-radius:999px;padding:3px 10px;font-size:13px}
+.chip.sign{background:#fff4e6;color:#a63f05;font-weight:600}
+.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:10px}
+.stat{background:var(--soft);border-radius:10px;padding:8px}
+.stat b{display:block;font-size:18px;font-weight:800;white-space:nowrap}.stat small{color:var(--muted);font-size:13px}
+.bar{display:flex;height:8px;border-radius:4px;overflow:hidden;margin-top:10px;background:#ffe8cc}
+.bar i{background:var(--route)}
+.legend{font-size:13px;color:var(--muted);margin-top:4px}
+.stops{list-style:none;margin:8px 0 0;padding:0;position:relative}
+.stops:before{content:"";position:absolute;left:52px;top:14px;bottom:14px;width:6px;border-radius:3px;background:var(--route)}
+.stop{display:grid;grid-template-columns:44px 22px 1fr;gap:8px;align-items:start;padding:6px 0;cursor:pointer;border-radius:8px}
+.stop:hover{background:var(--soft)}
+.stop time{font-size:13px;color:var(--muted);text-align:right;padding-top:2px;white-space:nowrap}
+.dot{width:18px;height:18px;border-radius:50%;border:3px solid #fff;box-shadow:0 0 0 2px var(--route);margin-top:2px;position:relative;z-index:1}
+.stop b{font-weight:600}.stop small{display:block;color:var(--muted)}
+.note{color:var(--muted);font-size:13px;margin-top:8px}
+.drop{position:fixed;inset:0;background:rgba(95,61,196,.12);border:4px dashed var(--route);display:none;place-items:center;font:800 24px Figtree,sans-serif;color:var(--route);z-index:3000}
+body.dragging .drop{display:grid}
+.leaflet-popup-content{font:13px Figtree,sans-serif}
+.cloudbox{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px;color:var(--muted)}
+.cloudbox input{font:15px Figtree,sans-serif;padding:7px 9px;border:1px solid #cfd4de;border-radius:8px;width:220px}
+.cloudmsg{font-size:13px;color:var(--muted)}
+@media(max-width:760px){main{grid-template-columns:1fr;grid-template-rows:50vh auto}#map{order:-1}aside{border-right:0;overflow:visible}body{display:block}}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">Ruta<span>GO</span></div>
+  <div class="sub">Trips recorded with RutaGO Mapper · <a href="editor.html" style="color:var(--orange);font-weight:600">Route editor</a></div>
+  <span id="cloud" class="cloudbox"></span>
+  <label class="btn" for="files">Open trip files</label>
+  <input id="files" type="file" accept=".json,application/json" multiple hidden>
+</header>
+<main>
+  <aside>
+    <div class="sect"><h2>Trips</h2><div id="list"></div></div>
+    <div id="detail"></div>
+  </aside>
+  <div id="map"></div>
+</main>
+<div class="drop">Drop trip files to open them</div>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script>
+{
+const MARK = {
+  stop: ['Pick-up / drop-off', '#E8590C'], terminal: ['Terminal', '#1971c2'], rest: ['Rest stop', '#2f9e44'],
+  toll: ['Toll / checkpoint', '#7048e8'], landmark: ['Landmark', '#e64980'], note: ['Note', '#868e96'],
+};
+const MODE = { bus: 'Bus', jeepney: 'Jeepney', uv: 'UV Express', other: 'Other' };
+const COLORS = ['#5f3dc4', '#E8590C', '#1971c2', '#2f9e44', '#c2255c', '#0c8599'];
+const KEY = 'rutago.viewer.trips.v1';
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+// --- same rules as the app (src/geo.ts, src/storage.ts) ---
+function hav(a, b) {
+  const R = 6371000, r = Math.PI / 180, dLat = (b.lat - a.lat) * r, dLon = (b.lon - a.lon) * r;
+  const x = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(x));
+}
+function isMovement(prev, p) {
+  if (p.acc != null && p.acc > 100) return false;
+  if (!prev) return true;
+  const d = hav(prev, p);
+  if (p.spd != null && p.spd >= 0 && p.spd < 0.5 && d < 100) return false;
+  const need = Math.max(15, Math.min((p.acc ?? 15) + (prev.acc ?? 15), 60));
+  return d >= need;
+}
+function clean(trip) {
+  if (trip.drawn) return trip.points;
+  // Older trips were saved before the drift filter: apply it again, then keep good fixes only.
+  const out = []; let prev = null;
+  for (const p of trip.points || []) {
+    if (p.t < trip.startedAt - 30000) continue;
+    if (isMovement(prev, p)) { out.push(p); prev = p; }
+  }
+  return out.filter((p) => p.acc == null || p.acc <= 50);
+}
+function distance(pts) {
+  let d = 0;
+  for (let i = 1; i < pts.length; i++) {
+    const s = hav(pts[i - 1], pts[i]), dt = (pts[i].t - pts[i - 1].t) / 1000;
+    if (dt > 0 && s / dt > 55) continue;
+    d += s;
+  }
+  return d;
+}
+function moving(pts, start, end) {
+  const total = Math.max(0, end - start); let mov = 0, stops = 0, run = 0;
+  for (let i = 1; i < pts.length; i++) {
+    const dt = pts[i].t - pts[i - 1].t; if (dt <= 0) continue;
+    if (hav(pts[i - 1], pts[i]) / (dt / 1000) >= 1) { mov += dt; if (run >= 60000) stops++; run = 0; } else run += dt;
+  }
+  if (run >= 60000) stops++;
+  mov = Math.min(mov, total);
+  return { total, mov, stopped: total - mov, stops };
+}
+const dur = (ms) => { const m = Math.round(ms / 60000); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`; };
+const km = (m) => (m < 1000 ? `${Math.round(m)} m` : `${(m / 1000).toFixed(1)} km`);
+const clock = (t) => new Date(t).toLocaleTimeString('en-PH', { hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Manila' });
+const day = (t) => new Date(t).toLocaleDateString('en-PH', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric', timeZone: 'Asia/Manila' });
+
+// --- state ---
+let trips = [];
+let selected = null;
+const cloud = {}; // RutaGO cloud: trip id -> { public, mine }
+try { trips = JSON.parse(localStorage.getItem(KEY) || '[]'); } catch { trips = []; }
+function persist() { try { localStorage.setItem(KEY, JSON.stringify(trips)); } catch { /* too big or blocked: fine */ } }
+
+function addTrip(t) {
+  if (!t || !Array.isArray(t.points) || !t.startedAt) return false;
+  trips = trips.filter((x) => x.id !== t.id);
+  trips.push(t);
+  trips.sort((a, b) => b.startedAt - a.startedAt);
+  return true;
+}
+function routeAsTrip(r) {
+  // A drawn route has a line but no timings: give it trip shape so it can be listed and drawn.
+  const t0 = r.drawnAt || Date.now();
+  let k = 0;
+  return {
+    id: r.id, title: r.title, mode: r.mode, operator: '', signboard: r.signboard, from: r.from, to: r.to, fare: r.fare, notes: r.notes,
+    drawn: true, _route: r, distanceM: r.distanceM, startedAt: t0, endedAt: t0,
+    points: (r.line || []).map((c, i) => ({ t: t0 + i, lat: c[0], lon: c[1], acc: null, spd: null })),
+    marks: (r.points || []).filter((p) => p.kind === 'stop').map((p) => ({ id: r.id + '-' + k, t: t0 + k++, lat: p.lat, lon: p.lon, kind: 'stop', label: p.name || `Stop ${k}`, note: '' })),
+  };
+}
+function addFileText(text) {
+  const data = JSON.parse(text);
+  let n = 0;
+  if (data.format === 'rutago-trip' && data.trip) n += addTrip(data.trip) ? 1 : 0;
+  else if (data.format === 'rutago-backup' && Array.isArray(data.trips)) data.trips.forEach((t) => (n += addTrip(t) ? 1 : 0));
+  else if (data.format === 'rutago-route' && data.route) n += addTrip(routeAsTrip(data.route)) ? 1 : 0;
+  else if (data.points) n += addTrip(data) ? 1 : 0;
+  return n;
+}
+async function openFiles(files) {
+  let n = 0, bad = [];
+  for (const f of files) { try { n += addFileText(await f.text()); } catch { bad.push(f.name); } }
+  persist();
+  if (n && !selected) selected = trips[0].id;
+  render();
+  if (bad.length) alertBox(`Couldn't read: ${bad.join(', ')}. Use the JSON export from RutaGO Mapper.`);
+}
+function alertBox(msg) { document.getElementById('list').insertAdjacentHTML('afterbegin', `<p class="empty" style="color:#c92a2a">${esc(msg)}</p>`); }
+
+// --- map ---
+const map = L.map('map', { zoomControl: true }).setView([14.55, 121.03], 12);
+{
+  var simple = L.layerGroup([
+    L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}', { maxNativeZoom: 16, maxZoom: 19, attribution: 'Tiles &copy; Esri' }),
+    L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}', { maxNativeZoom: 16, maxZoom: 19 })
+  ]);
+  var detailed = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; OpenStreetMap contributors' });
+  simple.addTo(map);
+  L.control.layers({ 'Simple map': simple, 'Detailed map': detailed }, null, { position: 'topright' }).addTo(map);
+}
+function drawArrows(line, group, map) {
+  group.clearLayers();
+  var ll = line.getLatLngs(), STEP = 70, carry = STEP / 2;
+  for (var i = 1; i < ll.length; i++) {
+    var a = map.latLngToLayerPoint(ll[i - 1]), b = map.latLngToLayerPoint(ll[i]);
+    var len = a.distanceTo(b); if (!len) continue;
+    var ux = (b.x - a.x) / len, uy = (b.y - a.y) / len, d = carry;
+    while (d <= len) {
+      var cx = a.x + ux * d, cy = a.y + uy * d;
+      var tri = [[cx + ux * 5, cy + uy * 5], [cx - ux * 4 - uy * 3.5, cy - uy * 4 + ux * 3.5], [cx - ux * 4 + uy * 3.5, cy - uy * 4 - ux * 3.5]]
+        .map(function (p) { return map.layerPointToLatLng(L.point(p[0], p[1])); });
+      L.polygon(tri, { stroke: false, fillColor: '#fff', fillOpacity: 1, interactive: false }).addTo(group);
+      d += STEP;
+    }
+    carry = d - len;
+  }
+}
+const layer = L.layerGroup().addTo(map);
+const arrowLayer = L.layerGroup().addTo(map);
+const markRefs = {};
+let selectedLine = null;
+map.on('zoomend', () => { if (selectedLine) drawArrows(selectedLine, arrowLayer, map); else arrowLayer.clearLayers(); });
+
+function draw() {
+  layer.clearLayers();
+  selectedLine = null;
+  const bounds = [];
+  trips.forEach((t, i) => {
+    const pts = clean(t).map((p) => [p.lat, p.lon]);
+    if (pts.length < 2) return;
+    const on = t.id === selected, color = COLORS[i % COLORS.length];
+    if (on) L.polyline(pts, { color: '#fff', weight: 14, opacity: 0.95 }).addTo(layer);
+    const line = L.polyline(pts, { color: on ? '#5f3dc4' : color, weight: on ? 10 : 5, opacity: selected && !on ? 0.35 : 0.9, dashArray: t.drawn && !on ? '8 8' : null }).addTo(layer);
+    if (on) { selectedLine = line; }
+    line.on('click', () => { selected = t.id; render(); });
+    if (on || !selected) bounds.push(...pts);
+    if (on) {
+      L.circleMarker(pts[0], { radius: 8, color: '#fff', weight: 3, fillColor: '#2f9e44', fillOpacity: 1 }).bindPopup('Start').addTo(layer);
+      L.circleMarker(pts[pts.length - 1], { radius: 8, color: '#fff', weight: 3, fillColor: '#c92a2a', fillOpacity: 1 }).bindPopup('End').addTo(layer);
+      (t.marks || []).filter((m) => m.lat != null).forEach((m) => {
+        const k = MARK[m.kind] || MARK.note;
+        markRefs[m.id] = L.circleMarker([m.lat, m.lon], { radius: 7, color: '#fff', weight: 2, fillColor: k[1], fillOpacity: 1 })
+          .bindPopup(`<b>${esc(m.label || k[0])}</b><br>${esc(clock(m.t))} · ${esc(k[0])}${m.note ? '<br>' + esc(m.note) : ''}`).addTo(layer);
+      });
+    }
+  });
+  if (bounds.length) map.fitBounds(bounds, { padding: [30, 30] });
+  if (selectedLine) drawArrows(selectedLine, arrowLayer, map); else arrowLayer.clearLayers();
+}
+
+// --- panels ---
+function renderList() {
+  const el = document.getElementById('list');
+  if (!trips.length) {
+    el.innerHTML = `<p class="empty">No trips yet. In RutaGO Mapper, open a trip and tap <b>Export JSON</b> (or use <b>Back up all trips</b>), save it to your laptop, then click <b>Open trip files</b> or drop the files here.</p>`;
+    return;
+  }
+  el.innerHTML = trips.map((t, i) => {
+    const pts = clean(t);
+    const end = t.endedAt || t.lastFixAt || (pts.length ? pts[pts.length - 1].t : t.startedAt);
+    return `<div class="trip ${t.id === selected ? 'on' : ''}" tabindex="0" data-id="${esc(t.id)}">
+      <span class="sw" style="background:${COLORS[i % COLORS.length]}"></span>
+      <div><b>${esc(t.title)}${cloud[t.id] && cloud[t.id].public ? ' <span style="font-size:12px;color:#2b8a3e">· Public</span>' : ''}</b><small>${esc(MODE[t.mode] || t.mode)} · ${t.drawn ? 'drawn ' : ''}${esc(day(t.startedAt))}</small>
+      <small>${t.drawn ? `${km(t.distanceM || distance(pts))} · ${(t.marks || []).length} stops · <b style="display:inline;color:#a63f05;font-weight:600">Drawn, not ridden yet</b>` : `${km(distance(pts))} · ${dur(end - t.startedAt)} · ${(t.marks || []).length} marks`}</small></div></div>`;
+  }).join('') + (selected ? `<button class="btn ghost" id="all" style="margin-top:8px">Show all trips</button>` : '');
+}
+function renderDetail() {
+  const el = document.getElementById('detail');
+  const t = trips.find((x) => x.id === selected);
+  if (!t) { el.innerHTML = ''; return; }
+  const pts = clean(t);
+  const end = t.endedAt || t.lastFixAt || (pts.length ? pts[pts.length - 1].t : t.startedAt);
+  const s = moving(pts, t.startedAt, end);
+  const pct = s.total ? Math.round((s.mov / s.total) * 100) : 0;
+  const marks = (t.marks || []).slice().sort((a, b) => a.t - b.t);
+  const rows = [
+    { t: t.startedAt, label: t.from || 'Start', sub: t.drawn ? 'Start' : 'Start of recording', color: '#2f9e44' },
+    ...marks.map((m) => { const k = MARK[m.kind] || MARK.note; return { t: m.t, id: m.id, label: m.label || k[0], sub: [m.label ? k[0] : '', m.note].filter(Boolean).join(' · '), color: k[1] }; }),
+    { t: end, label: t.to || 'End', sub: t.drawn ? 'End' : 'End of recording', color: '#c92a2a' },
+  ];
+  el.innerHTML = `<div class="sect">
+    <h1 class="title">${esc(t.title)}</h1>
+    <div class="chips">
+      ${t.signboard ? `<span class="chip sign">“${esc(t.signboard)}”</span>` : ''}
+      <span class="chip">${esc(MODE[t.mode] || t.mode)}</span>
+      ${t.operator ? `<span class="chip">${esc(t.operator)}</span>` : ''}
+      ${t.fare ? `<span class="chip">Fare ₱${esc(String(t.fare).replace(/^₱/, ''))}</span>` : ''}
+    </div>
+    <div class="note">${esc(t.from || '?')} → ${esc(t.to || '?')} · ${t.drawn ? 'drawn' : 'recorded'} ${esc(day(t.startedAt))}${t.drawn ? '' : ', ' + esc(clock(t.startedAt))}</div>
+    ${t.drawn ? `<p class="note" style="color:#a63f05;font-weight:600">Drawn, not ridden yet. Record a ride on it with RutaGO Mapper to confirm it.</p>
+    <div class="grid"><div class="stat"><b>${km(t.distanceM || distance(pts))}</b><small>Length</small></div><div class="stat"><b>${(t.marks || []).length}</b><small>Stops</small></div></div>` : `
+    <div class="grid">
+      <div class="stat"><b>${dur(s.total)}</b><small>Total time</small></div>
+      <div class="stat"><b>${km(distance(pts))}</b><small>Distance</small></div>
+      <div class="stat"><b>${s.stops}</b><small>Stops ≥ 1 min</small></div>
+    </div>
+    <div class="bar" title="Moving vs stopped"><i style="width:${pct}%"></i></div>
+    <div class="legend">${dur(s.mov)} moving · ${dur(s.stopped)} stopped or in heavy traffic</div>`}
+  </div>
+  <div class="sect"><h2>Along the way</h2>
+    <ol class="stops">${rows.map((r) => `<li class="stop" tabindex="0" ${r.id ? `data-mark="${esc(r.id)}"` : ''}>
+      <time>${t.drawn ? '' : esc(clock(r.t))}</time><span class="dot" style="background:${r.color}"></span>
+      <div><b>${esc(r.label)}</b>${r.sub ? `<small>${esc(r.sub)}</small>` : ''}</div></li>`).join('')}</ol>
+    ${t.notes ? `<p class="note">${esc(t.notes)}</p>` : ''}
+    ${sharing(t)}
+    <button class="btn ghost" id="remove" style="margin-top:12px">Remove from this list</button>
+  </div>`;
+}
+function sharing(t) {
+  const c = cloud[t.id];
+  if (!c) return '<p class="note">Not in RutaGO cloud yet. Sign in and upload to share it.</p>';
+  if (!c.mine) return '<p class="note">Shared publicly by another rider.</p>';
+  return c.public
+    ? `<p class="note"><b style="color:#2b8a3e">Public</b>: anyone with the viewer can see this trip.</p><button class="btn ghost" data-share="0" data-id="${esc(t.id)}">Make private</button>`
+    : `<p class="note"><b>Private</b>: only you can see this trip.</p><button class="btn ghost" data-share="1" data-id="${esc(t.id)}">Make public</button>`;
+}
+function render() { renderList(); renderDetail(); draw(); }
+
+// --- events ---
+document.getElementById('files').addEventListener('change', (e) => { openFiles([...e.target.files]); e.target.value = ''; });
+document.addEventListener('click', (e) => {
+  const trip = e.target.closest('.trip');
+  if (trip) { selected = trip.dataset.id; render(); return; }
+  if (e.target.id === 'all') { selected = null; render(); return; }
+  if (e.target.dataset.share) { setPublic(e.target.dataset.id, e.target.dataset.share === '1'); return; }
+  if (e.target.id === 'remove') { trips = trips.filter((x) => x.id !== selected); selected = null; persist(); render(); return; }
+  const stop = e.target.closest('.stop[data-mark]');
+  if (stop && markRefs[stop.dataset.mark]) { const m = markRefs[stop.dataset.mark]; map.setView(m.getLatLng(), 17); m.openPopup(); }
+});
+document.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches('.trip,.stop')) e.target.click(); });
+let depth = 0;
+addEventListener('dragenter', (e) => { e.preventDefault(); depth++; document.body.classList.add('dragging'); });
+addEventListener('dragleave', () => { if (--depth <= 0) { depth = 0; document.body.classList.remove('dragging'); } });
+addEventListener('dragover', (e) => e.preventDefault());
+addEventListener('drop', (e) => { e.preventDefault(); depth = 0; document.body.classList.remove('dragging'); openFiles([...e.dataTransfer.files]); });
+
+window.RutaGO = { addFileText: (txt) => { const n = addFileText(txt); persist(); if (!selected && trips.length) selected = trips[0].id; render(); return n; }, state: () => ({ trips: trips.length, selected }) };
+if (trips.length) selected = trips[0].id;
+render();
+// --- RutaGO cloud (Supabase). The publishable key is meant to be public;
+// row-level security keeps each person's trips private to them. ---
+const SUPA_URL = 'https://ndtkiamabszxnfupmgsk.supabase.co';
+const SUPA_KEY = 'sb_publishable_82434Sko0_lnXYft8q2cRQ_cOqWvHtp';
+const supa = window.supabase ? window.supabase.createClient(SUPA_URL, SUPA_KEY) : null;
+let user = null;
+
+function rowFor(t) {
+  const pts = clean(t);
+  const file = t.drawn ? { format: 'rutago-route', version: 1, route: t._route } : { format: 'rutago-trip', version: 1, trip: t };
+  return {
+    id: t.id, kind: t.drawn ? 'drawn' : 'recorded', title: t.title || 'Untitled', mode: t.mode || null,
+    operator: t.operator || null, signboard: t.signboard || null, fare: t.fare ? String(t.fare) : null,
+    from_place: t.from || null, to_place: t.to || null, notes: t.notes || null,
+    started_at: new Date(t.startedAt).toISOString(), ended_at: t.endedAt ? new Date(t.endedAt).toISOString() : null,
+    distance_m: Math.round(t.drawn ? (t.distanceM || distance(pts)) : distance(pts)), data: file,
+    updated_at: new Date().toISOString(),
+  };
+}
+async function uploadAll() {
+  const list = trips.filter((t) => !t.drawn || t._route);
+  cloudMsg(`Uploading ${list.length} trips…`);
+  const { error } = await supa.from('trips').upsert(list.map(rowFor), { onConflict: 'id' });
+  if (error) return cloudMsg(`Upload failed: ${error.message}`);
+  cloudMsg(`Uploaded ${list.length} trips to RutaGO cloud.`);
+  await loadCloud();
+}
+async function loadCloud() {
+  const { data, error } = await supa.from('trips').select('id,user_id,is_public,data').order('started_at', { ascending: false });
+  if (error) return cloudMsg(`Couldn't load cloud trips: ${error.message}`);
+  let n = 0;
+  data.forEach((row) => {
+    cloud[row.id] = { public: row.is_public, mine: !!user && row.user_id === user.id };
+    try { n += addFileText(JSON.stringify(row.data)); } catch { /* skip */ }
+  });
+  if (n && !selected) selected = trips[0].id;
+  if (n) persist();
+  render();
+  const mine = data.filter((r) => user && r.user_id === user.id).length, pub = data.filter((r) => r.is_public).length;
+  cloudMsg(user ? `${mine} of your trips in the cloud · ${pub} public.` : `${pub} public trips.`);
+}
+async function setPublic(id, on) {
+  if (on && !window.confirm('Make this trip public? Anyone with the viewer will see its exact line, including where you got on and off.')) return;
+  const { error } = await supa.from('trips').update({ is_public: on }).eq('id', id);
+  if (error) return cloudMsg(`Couldn't change sharing: ${error.message}`);
+  cloud[id].public = on; render();
+  cloudMsg(on ? 'Trip is now public.' : 'Trip is private again.');
+}
+function cloudMsg(text) { const el = document.getElementById('cloudmsg'); if (el) el.textContent = text; }
+function renderCloud() {
+  const el = document.getElementById('cloud');
+  if (!supa) { el.innerHTML = '<span class="cloudmsg">Cloud unavailable (no internet?)</span>'; return; }
+  if (user) {
+    el.innerHTML = `<span>Signed in as <b>${esc(user.email)}</b></span>
+      <button class="btn" id="upload">Upload to RutaGO cloud</button>
+      <button class="btn ghost" id="signout">Sign out</button><span class="cloudmsg" id="cloudmsg"></span>`;
+    document.getElementById('upload').onclick = uploadAll;
+    document.getElementById('signout').onclick = async () => { await supa.auth.signOut(); };
+  } else {
+    el.innerHTML = `<form id="signin" style="display:flex;gap:6px;align-items:center">
+      <input type="email" id="email" required placeholder="Email for RutaGO cloud" aria-label="Email">
+      <button class="btn ghost">Sign in</button></form><span class="cloudmsg" id="cloudmsg"></span>`;
+    document.getElementById('signin').onsubmit = async (e) => {
+      e.preventDefault();
+      const email = document.getElementById('email').value.trim();
+      const { error } = await supa.auth.signInWithOtp({ email, options: { emailRedirectTo: location.origin } });
+      cloudMsg(error ? `Sign-in failed: ${error.message}` : `Check ${email} for a sign-in link, then come back here.`);
+    };
+  }
+}
+if (supa) {
+  supa.auth.onAuthStateChange((_event, session) => {
+    const next = session ? session.user : null;
+    const changed = (next && next.id) !== (user && user.id);
+    user = next; renderCloud();
+    if (changed) loadCloud();
+  });
+}
+renderCloud();
+if (supa) loadCloud(); // public trips, even when signed out
+
+// Opened through web/serve.js: also show every trip file in web/trips.
+fetch('/trips').then((r) => (r.ok ? r.json() : [])).then((files) => {
+  let n = 0;
+  files.forEach((f) => { try { n += addFileText(f.text); } catch { /* skip */ } });
+  if (n) { persist(); if (!selected) selected = trips[0].id; render(); }
+}).catch(() => {});
+}
+</script>
+</body>
+</html>
