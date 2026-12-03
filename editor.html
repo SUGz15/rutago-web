@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RutaGO route editor</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a drafting table for routes. IDEA: plot the stops like a transit planner, the line snaps to roads.
+   PICTURE: the map with the drawn route and numbered stops. COLOUR: white, RutaGO orange, route purple.
+   TYPE: Figtree. LAYOUT: form and stop list on the left, map on the right; stacked on phones. */
+:root{--ink:#1d2129;--muted:#687080;--line:#e6e8ee;--orange:#E8590C;--route:#5f3dc4;--soft:#f6f7fa}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%}
+body{font:15px/1.5 Figtree,system-ui,sans-serif;color:var(--ink);display:grid;grid-template-rows:auto 1fr}
+header{display:flex;align-items:center;gap:10px;padding:10px 16px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.brand{font-weight:800;font-size:22px}.brand span{color:var(--orange)}
+header .sub{color:var(--muted);flex:1}
+header a{color:var(--orange);font-weight:600}
+.btn{font:600 14px Figtree,sans-serif;border:2px solid var(--orange);background:var(--orange);color:#fff;border-radius:10px;padding:7px 12px;cursor:pointer;min-height:38px}
+.btn.ghost{background:#fff;color:var(--orange)}
+.btn:disabled{opacity:.5;cursor:default}
+.btn:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #ffd8a8;outline-offset:1px}
+main{display:grid;grid-template-columns:400px 1fr;min-height:0}
+aside{border-right:1px solid var(--line);overflow-y:auto;min-height:0}
+#map{min-height:0;cursor:crosshair}
+.sect{padding:14px 16px;border-bottom:1px solid var(--line)}
+.sect h2{font-size:13px;color:var(--muted);font-weight:600;margin:0 0 8px}
+label{display:block;font-size:13px;color:var(--muted);margin-top:8px}
+input,select,textarea{width:100%;font:16px Figtree,sans-serif;padding:7px 9px;border:1px solid #cfd4de;border-radius:8px;background:#fff;color:var(--ink)}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.help{color:var(--muted);font-size:13px;margin:0}
+.badge{display:inline-block;background:#fff4e6;color:#a63f05;font-weight:600;font-size:13px;border-radius:999px;padding:2px 10px}
+.pts{list-style:none;margin:0;padding:0}
+.pt{display:grid;grid-template-columns:28px 1fr 74px 30px;gap:6px;align-items:center;padding:5px 0}
+.num{width:26px;height:26px;border-radius:50%;background:var(--route);color:#fff;font-weight:800;font-size:13px;display:grid;place-items:center}
+.num.via{background:#fff;color:var(--muted);border:2px dashed #adb5bd}
+.pt input,.pt select{padding:5px 7px;font-size:15px}
+.x{border:0;background:none;color:#c92a2a;font-size:20px;cursor:pointer;min-height:30px}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:4px}
+.stat{background:var(--soft);border-radius:10px;padding:8px}.stat b{display:block;font-size:18px;font-weight:800;white-space:nowrap}.stat small{color:var(--muted);font-size:13px}
+.msg{font-size:13px;margin-top:8px;color:#2b8a3e}.msg.err{color:#c92a2a}
+.pin{background:var(--route);color:#fff;border:3px solid #fff;border-radius:50%;width:28px!important;height:28px!important;display:grid;place-items:center;font:800 13px Figtree,sans-serif;box-shadow:0 1px 4px rgba(0,0,0,.35)}
+.pin.via{background:#fff;color:#495057;border:2px dashed #495057;width:18px!important;height:18px!important;font-size:0}
+@media(max-width:760px){main{grid-template-columns:1fr;grid-template-rows:55vh auto}#map{order:-1}aside{border-right:0;overflow:visible}body{display:block}}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">Ruta<span>GO</span></div>
+  <div class="sub">Route editor · <a href="./">Trip viewer</a></div>
+  <label class="btn ghost" for="open" style="margin:0;color:var(--orange)">Open route file</label>
+  <input id="open" type="file" accept=".json" hidden>
+  <button class="btn ghost" id="new">New route</button>
+  <button class="btn" id="save">Save route file</button>
+</header>
+<main>
+  <aside>
+    <div class="sect">
+      <span class="badge">Drawn, not ridden yet</span>
+      <p class="help" style="margin-top:8px">Click the map to add stops in order. The line follows the roads. Drag a stop to move it.
+      If jeeps turn somewhere a car wouldn't, add a <b>Via</b> point on the right street.</p>
+    </div>
+    <div class="sect">
+      <h2>Route details</h2>
+      <label for="title">Route name</label><input id="title" placeholder="e.g. UP Ikot">
+      <label for="signboard">Signboard text</label><input id="signboard" placeholder="e.g. UP Campus – Ikot">
+      <div class="two">
+        <div><label for="mode">Vehicle</label><select id="mode"><option value="jeepney">Jeepney</option><option value="bus">Bus</option><option value="uv">UV Express</option><option value="other">Other</option></select></div>
+        <div><label for="fare">Fare</label><input id="fare" placeholder="e.g. 13"></div>
+      </div>
+      <div class="two">
+        <div><label for="from">From</label><input id="from"></div>
+        <div><label for="to">To</label><input id="to"></div>
+      </div>
+      <label for="notes">Notes</label><textarea id="notes" rows="2" placeholder="Where this comes from, e.g. UP transport map 2025"></textarea>
+    </div>
+    <div class="sect">
+      <h2>Stops in order</h2>
+      <ol class="pts" id="pts"></ol>
+      <p class="help" id="empty">No stops yet. Click the map where the route starts.</p>
+      <div class="row">
+        <button class="btn ghost" id="undo">Undo last</button>
+        <button class="btn ghost" id="reverse">Reverse direction</button>
+        <label style="display:flex;align-items:center;gap:6px;margin:0;color:var(--ink)"><input type="checkbox" id="roads" checked style="width:auto"> Follow roads</label>
+      </div>
+      <div class="stats" id="stats"></div>
+      <div class="msg" id="msg"></div>
+    </div>
+  </aside>
+  <div id="map"></div>
+</main>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+{
+const $ = (id) => document.getElementById(id);
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const DRAFT = 'rutago.editor.draft.v1';
+const FIELDS = ['title', 'signboard', 'mode', 'fare', 'from', 'to', 'notes'];
+
+let route = blank();
+let legs = [];      // one entry per pair of points: { key, line: [[lat,lon]...], m, s, roads }
+let busy = 0;
+function blank() { return { id: 'r' + Date.now().toString(36), points: [] }; }
+
+// --- map ---
+const map = L.map('map').setView([14.6537, 121.0687], 15); // UP Diliman
+const simple = L.layerGroup([
+  L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}', { maxNativeZoom: 16, maxZoom: 19, attribution: 'Tiles &copy; Esri' }),
+  L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}', { maxNativeZoom: 16, maxZoom: 19 }),
+]).addTo(map);
+const detailed = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; OpenStreetMap contributors · Routing OSRM' });
+L.control.layers({ 'Simple map': simple, 'Detailed map': detailed }, null, { position: 'topright' }).addTo(map);
+const lineLayer = L.layerGroup().addTo(map);
+const arrowLayer = L.layerGroup().addTo(map);
+const pinLayer = L.layerGroup().addTo(map);
+
+function drawArrows(line) {
+  arrowLayer.clearLayers();
+  const ll = line.getLatLngs(); const STEP = 70; let carry = STEP / 2;
+  for (let i = 1; i < ll.length; i++) {
+    const a = map.latLngToLayerPoint(ll[i - 1]), b = map.latLngToLayerPoint(ll[i]);
+    const len = a.distanceTo(b); if (!len) continue;
+    const ux = (b.x - a.x) / len, uy = (b.y - a.y) / len; let d = carry;
+    while (d <= len) {
+      const cx = a.x + ux * d, cy = a.y + uy * d;
+      const tri = [[cx + ux * 5, cy + uy * 5], [cx - ux * 4 - uy * 3.5, cy - uy * 4 + ux * 3.5], [cx - ux * 4 + uy * 3.5, cy - uy * 4 - ux * 3.5]]
+        .map((p) => map.layerPointToLatLng(L.point(p[0], p[1])));
+      L.polygon(tri, { stroke: false, fillColor: '#fff', fillOpacity: 1, interactive: false }).addTo(arrowLayer);
+      d += STEP;
+    }
+    carry = d - len;
+  }
+}
+let mainLine = null;
+map.on('zoomend', () => mainLine && drawArrows(mainLine));
+
+map.on('click', (e) => {
+  route.points.push({ lat: +e.latlng.lat.toFixed(6), lon: +e.latlng.lng.toFixed(6), name: '', kind: 'stop' });
+  update();
+});
+
+// --- routing (OSRM public server; falls back to a straight line) ---
+const cache = new Map();
+async function leg(a, b, roads) {
+  const key = `${roads ? 'r' : 's'}:${a.lon},${a.lat};${b.lon},${b.lat}`;
+  if (cache.has(key)) return cache.get(key);
+  let out;
+  if (roads) {
+    try {
+      const r = await fetch(`https://router.project-osrm.org/route/v1/driving/${a.lon},${a.lat};${b.lon},${b.lat}?overview=full&geometries=geojson`);
+      const j = await r.json();
+      if (j.code !== 'Ok') throw new Error(j.code);
+      out = { line: j.routes[0].geometry.coordinates.map((c) => [c[1], c[0]]), m: j.routes[0].distance, s: j.routes[0].duration, roads: true };
+    } catch (e) {
+      out = null;
+    }
+  }
+  if (!out) {
+    const m = L.latLng(a.lat, a.lon).distanceTo([b.lat, b.lon]);
+    out = { line: [[a.lat, a.lon], [b.lat, b.lon]], m, s: m / 6, roads: false };
+  }
+  cache.set(key, out);
+  return out;
+}
+
+async function update() {
+  saveDraft();
+  renderPoints();
+  drawPins();
+  const pts = route.points, roads = $('roads').checked, mine = ++busy;
+  if (pts.length > 1) note('Finding the roads…');
+  const res = await Promise.all(pts.slice(1).map((p, i) => leg(pts[i], p, roads)));
+  if (mine !== busy) return; // a newer change is already being drawn
+  legs = res;
+  drawLine();
+  renderStats();
+  const failed = roads && legs.some((l) => !l.roads);
+  note(failed ? 'Some parts could not follow the roads (no internet or no road found), so they are straight lines.' : '', failed);
+}
+
+function drawLine() {
+  lineLayer.clearLayers(); arrowLayer.clearLayers(); mainLine = null;
+  const all = [];
+  legs.forEach((l, i) => all.push(...(i ? l.line.slice(1) : l.line)));
+  if (all.length < 2) return;
+  L.polyline(all, { color: '#fff', weight: 14, opacity: 0.95, interactive: false }).addTo(lineLayer);
+  mainLine = L.polyline(all, { color: '#5f3dc4', weight: 10, interactive: false }).addTo(lineLayer);
+  legs.forEach((l) => { if (!l.roads) L.polyline(l.line, { color: '#E8590C', weight: 4, dashArray: '6 8', interactive: false }).addTo(lineLayer); });
+  drawArrows(mainLine);
+}
+
+function drawPins() {
+  pinLayer.clearLayers();
+  let n = 0;
+  route.points.forEach((p, i) => {
+    const stop = p.kind === 'stop'; if (stop) n++;
+    const icon = L.divIcon({ className: '', html: `<div class="pin ${stop ? '' : 'via'}">${stop ? n : ''}</div>`, iconSize: stop ? [28, 28] : [18, 18], iconAnchor: stop ? [14, 14] : [9, 9] });
+    const m = L.marker([p.lat, p.lon], { icon, draggable: true, title: p.name || (stop ? `Stop ${n}` : 'Via point') }).addTo(pinLayer);
+    m.on('dragend', () => { const ll = m.getLatLng(); p.lat = +ll.lat.toFixed(6); p.lon = +ll.lng.toFixed(6); update(); });
+  });
+}
+
+function renderPoints() {
+  let n = 0;
+  $('pts').innerHTML = route.points.map((p, i) => {
+    const stop = p.kind === 'stop'; if (stop) n++;
+    return `<li class="pt" data-i="${i}">
+      <span class="num ${stop ? '' : 'via'}">${stop ? n : ''}</span>
+      <input data-f="name" value="${esc(p.name)}" placeholder="${stop ? `Stop ${n} name` : 'Via point (not a stop)'}" aria-label="Name">
+      <select data-f="kind" aria-label="Type"><option value="stop" ${stop ? 'selected' : ''}>Stop</option><option value="via" ${stop ? '' : 'selected'}>Via</option></select>
+      <button class="x" data-del="${i}" title="Remove" aria-label="Remove">×</button></li>`;
+  }).join('');
+  $('empty').style.display = route.points.length ? 'none' : 'block';
+}
+
+function renderStats() {
+  const m = legs.reduce((s, l) => s + l.m, 0), s = legs.reduce((a, l) => a + l.s, 0);
+  const stops = route.points.filter((p) => p.kind === 'stop').length;
+  $('stats').innerHTML = route.points.length > 1 ? `
+    <div class="stat"><b>${m < 1000 ? Math.round(m) + ' m' : (m / 1000).toFixed(1) + ' km'}</b><small>Length</small></div>
+    <div class="stat"><b>${stops}</b><small>Stops</small></div>
+    <div class="stat" style="grid-column:1/-1"><b>${Math.max(1, Math.round(s / 60))} min</b><small>Driving time with no traffic or stops (a ride takes longer)</small></div>` : '';
+}
+
+function note(text, err) { $('msg').textContent = text; $('msg').className = 'msg' + (err ? ' err' : ''); }
+
+// --- form and buttons ---
+FIELDS.forEach((f) => $(f).addEventListener('input', () => { route[f] = $(f).value; saveDraft(); }));
+$('pts').addEventListener('input', (e) => {
+  const li = e.target.closest('.pt'); if (!li) return;
+  const p = route.points[+li.dataset.i];
+  if (e.target.dataset.f === 'name') { p.name = e.target.value; saveDraft(); drawPins(); }
+});
+$('pts').addEventListener('change', (e) => {
+  const li = e.target.closest('.pt'); if (!li || e.target.dataset.f !== 'kind') return;
+  route.points[+li.dataset.i].kind = e.target.value; update();
+});
+$('pts').addEventListener('click', (e) => { const d = e.target.dataset.del; if (d != null) { route.points.splice(+d, 1); update(); } });
+$('undo').onclick = () => { route.points.pop(); update(); };
+$('reverse').onclick = () => {
+  route.points.reverse();
+  const f = route.from; route.from = route.to; route.to = f; fillForm(); update();
+};
+$('roads').onchange = update;
+$('new').onclick = () => {
+  if (route.points.length && !confirmBox()) return;
+  route = blank(); fillForm(); update(); note('');
+};
+function confirmBox() { return window.confirm ? window.confirm('Start a new route? Save this one first if you want to keep it.') : true; }
+
+$('save').onclick = () => {
+  if (route.points.length < 2) return note('Add at least two stops first.', true);
+  const all = []; legs.forEach((l, i) => all.push(...(i ? l.line.slice(1) : l.line)));
+  const data = {
+    format: 'rutago-route', version: 1,
+    route: {
+      id: route.id, title: route.title || [route.from, route.to].filter(Boolean).join(' → ') || 'Drawn route',
+      signboard: route.signboard || '', mode: route.mode || 'jeepney', fare: route.fare || '',
+      from: route.from || '', to: route.to || '', notes: route.notes || '',
+      status: 'drawn', drawnAt: Date.now(),
+      points: route.points, line: all.map((c) => [+c[0].toFixed(6), +c[1].toFixed(6)]),
+      distanceM: Math.round(legs.reduce((s, l) => s + l.m, 0)),
+    },
+  };
+  const name = `route_${(data.route.title).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}.json`;
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' }));
+  a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  note(`Saved ${name} to your Downloads. Open it in the trip viewer (Open trip files), or move it into D:\\RutaGO\\web\\trips on the laptop.`);
+};
+
+$('open').addEventListener('change', async (e) => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  try {
+    const data = JSON.parse(await f.text());
+    if (data.format !== 'rutago-route') throw new Error('not a route file');
+    route = { ...data.route }; fillForm(); update();
+    if (route.points.length) map.fitBounds(route.points.map((p) => [p.lat, p.lon]), { padding: [40, 40] });
+    note(`Opened ${f.name}.`);
+  } catch { note('That file is not a RutaGO route file.', true); }
+});
+
+function fillForm() { FIELDS.forEach((f) => { $(f).value = route[f] ?? (f === 'mode' ? 'jeepney' : ''); }); }
+function saveDraft() { try { localStorage.setItem(DRAFT, JSON.stringify(route)); } catch {} }
+
+try { const d = JSON.parse(localStorage.getItem(DRAFT) || 'null'); if (d && Array.isArray(d.points)) route = d; } catch {}
+fillForm(); update();
+if (route.points.length) map.fitBounds(route.points.map((p) => [p.lat, p.lon]), { padding: [40, 40] });
+window.RutaGOEditor = { route: () => route, legs: () => legs, add: (lat, lon) => { route.points.push({ lat, lon, name: '', kind: 'stop' }); return update(); } };
+}
+</script>
+</body>
+</html>
