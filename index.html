@@ -238,7 +238,7 @@ function draw() {
       (t.marks || []).filter((m) => m.lat != null).forEach((m) => {
         const k = MARK[m.kind] || MARK.note;
         markRefs[m.id] = L.circleMarker([m.lat, m.lon], { radius: 7, color: '#fff', weight: 2, fillColor: k[1], fillOpacity: 1 })
-          .bindPopup(`<b>${esc(m.label || k[0])}</b><br>${esc(clock(m.t))} · ${esc(k[0])}${m.note ? '<br>' + esc(m.note) : ''}`).addTo(layer);
+          .bindPopup(`<b>${esc(m.label || k[0])}</b><br>${esc(clock(m.t))} · ${esc(k[0])}${m.optional ? ' · sometimes' : ''}${m.note ? '<br>' + esc(m.note) : ''}`).addTo(layer);
       });
     }
   });
@@ -273,7 +273,7 @@ function renderDetail() {
   const marks = (t.marks || []).slice().sort((a, b) => a.t - b.t);
   const rows = [
     { t: t.startedAt, label: t.from || 'Start', sub: t.drawn ? 'Start' : 'Start of recording', color: '#2f9e44' },
-    ...marks.map((m) => { const k = MARK[m.kind] || MARK.note; return { t: m.t, id: m.id, label: m.label || k[0], sub: [m.label ? k[0] : '', m.note].filter(Boolean).join(' · '), color: k[1] }; }),
+    ...marks.map((m) => { const k = MARK[m.kind] || MARK.note; return { t: m.t, id: m.id, label: m.label || k[0], sub: [m.label ? k[0] : '', m.optional ? 'Not every trip stops here' : '', m.note].filter(Boolean).join(' · '), color: k[1] }; }),
     { t: end, label: t.to || 'End', sub: t.drawn ? 'End' : 'End of recording', color: '#c92a2a' },
   ];
   el.innerHTML = `<div class="sect">
@@ -282,6 +282,7 @@ function renderDetail() {
       ${t.signboard ? `<span class="chip sign">“${esc(t.signboard)}”</span>` : ''}
       <span class="chip">${esc(MODE[t.mode] || t.mode)}</span>
       ${t.operator ? `<span class="chip">${esc(t.operator)}</span>` : ''}
+      ${t.via ? `<span class="chip">via ${esc(t.via)}</span>` : ''}
       ${t.fare ? `<span class="chip">Fare ₱${esc(String(t.fare).replace(/^₱/, ''))}</span>` : ''}
     </div>
     <div class="note">${esc(t.from || '?')} → ${esc(t.to || '?')} · ${t.drawn ? 'drawn' : 'recorded'} ${esc(day(t.startedAt))}${t.drawn ? '' : ', ' + esc(clock(t.startedAt))}</div>
@@ -349,11 +350,11 @@ function renderRouteDetail() {
   </div>
   <div class="sect"><h2>Stops riders marked</h2>
     ${r.stops.length ? `<ol class="stops">${r.stops.map((s) => `<li class="stop"><time></time><span class="dot" style="background:${s.kind === 'terminal' ? '#1971c2' : '#2f9e44'}"></span>
-      <div><b>${esc(s.label || (s.kind === 'terminal' ? 'Terminal' : 'Stop'))}</b><small>Marked on ${s.count} of ${r.trips.length} trip${r.trips.length === 1 ? '' : 's'}${s.notes.length ? ' · ' + esc(s.notes.join(' · ')) : ''}</small></div></li>`).join('')}</ol>` : '<p class="note">No stops marked yet.</p>'}
+      <div><b>${esc(s.label || (s.kind === 'terminal' ? 'Terminal' : 'Stop'))}</b><small>Marked on ${s.count} of ${r.trips.length} trip${r.trips.length === 1 ? '' : 's'}${s.optional ? ' · not every trip stops here' : ''}${s.notes.length ? ' · ' + esc(s.notes.join(' · ')) : ''}</small></div></li>`).join('')}</ol>` : '<p class="note">No stops marked yet.</p>'}
   </div>
   <div class="sect"><h2>Trips in this route</h2>
     <p class="note">Main line: <b>${esc(main ? main.title : '')}</b>${main && main.drawn ? ' (drawn)' : ''}, the trip that agrees most with the others.</p>
-    ${r.variants.length ? `<ul class="variants">${r.variants.map((v) => `<li><a href="#" data-open="${esc(v.tripId)}">${esc(v.title)}</a>: ${v.notes.map(esc).join(' ')}</li>`).join('')}</ul>` : '<p class="note">Only one trip so far. Another ride on this route will show how it compares.</p>'}
+    ${r.variants.length ? `<ul class="variants">${r.variants.map((v) => `<li><a href="#" data-open="${esc(v.tripId)}">${esc(v.title)}</a>${v.via ? ` (via ${esc(v.via)})` : ''}: ${v.notes.map(esc).join(' ')}</li>`).join('')}</ul>` : '<p class="note">Only one trip so far. Another ride on this route will show how it compares.</p>'}
   </div>`;
 }
 function drawRoutes() {

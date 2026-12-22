@@ -141,7 +141,7 @@
           }
         }
         if (!notes.length) notes.push('Same road as the main line.');
-        variants.push({ tripId: m.t.id, title: m.t.title, drawn: !!m.t.drawn, notes, lines });
+        variants.push({ tripId: m.t.id, title: m.t.title, via: m.t.via || '', drawn: !!m.t.drawn, notes, lines });
       });
 
       // Stops: every rider's stop and terminal marks, merged when they are within 120 m along the line.
@@ -150,8 +150,8 @@
         const n = nearest(P([k.lat, k.lon]), ref.xy, ref.cum);
         const along = n.d <= 300 ? n.s : n.s + n.d; // off-line stops (on an extension) sort after the line
         const hit = stops.find((s) => Math.abs(s.along - along) < 120 && Math.hypot(P([s.lat, s.lon])[0] - P([k.lat, k.lon])[0], P([s.lat, s.lon])[1] - P([k.lat, k.lon])[1]) < 200);
-        if (hit) { hit.trips.add(k.trip); if (k.label) hit.labels.push(k.label); if (k.note) hit.notes.push(k.note); }
-        else stops.push({ lat: k.lat, lon: k.lon, along, kind: k.kind, trips: new Set([k.trip]), labels: k.label ? [k.label] : [], notes: k.note ? [k.note] : [] });
+        if (hit) { hit.trips.add(k.trip); if (k.optional) hit.sometimes.add(k.trip); if (k.label) hit.labels.push(k.label); if (k.note) hit.notes.push(k.note); }
+        else stops.push({ lat: k.lat, lon: k.lon, along, kind: k.kind, trips: new Set([k.trip]), sometimes: new Set(k.optional ? [k.trip] : []), labels: k.label ? [k.label] : [], notes: k.note ? [k.note] : [] });
       });
       stops.sort((a, b) => a.along - b.along);
       const mostCommon = (arr) => { const c = {}; arr.forEach((x) => (c[x] = (c[x] || 0) + 1)); return Object.keys(c).sort((a, b) => c[b] - c[a])[0] || ''; };
@@ -164,7 +164,8 @@
         mainTripId: t0.id, line: ref.line, lengthM: ref.len,
         fares: [...new Set(members.map((m) => String(m.t.fare || '').replace(/^₱/, '').trim()).filter(Boolean))],
         variants,
-        stops: stops.map((s) => ({ lat: s.lat, lon: s.lon, kind: s.kind, label: mostCommon(s.labels), notes: [...new Set(s.notes)], count: s.trips.size })),
+        // optional: a rider said not every trip stops here.
+        stops: stops.map((s) => ({ lat: s.lat, lon: s.lon, kind: s.kind, label: mostCommon(s.labels), notes: [...new Set(s.notes)], count: s.trips.size, optional: s.sometimes.size > 0 })),
         hints: [],
       });
     });
