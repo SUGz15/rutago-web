@@ -60,20 +60,45 @@ body.dragging .drop{display:grid}
 .cloudbox{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px;color:var(--muted)}
 .cloudbox input{font:15px Figtree,sans-serif;padding:7px 9px;border:1px solid #cfd4de;border-radius:8px;width:220px}
 .cloudmsg{font-size:13px;color:var(--muted)}
+/* rider side: find a ride, route card */
+.goform label{font-size:13px;color:var(--muted);font-weight:600;display:block;margin:10px 0 4px}
+.gorow{display:flex;gap:6px;align-items:center}
+.gorow input{flex:1;font:15px Figtree,sans-serif;padding:9px 10px;border:1px solid #cfd4de;border-radius:10px}
+.gorow input:focus{outline:3px solid #ffd8a8;border-color:var(--orange)}
+.pin{flex:none;width:26px;height:26px;border-radius:50%;display:grid;place-items:center;color:#fff;font-weight:800;font-size:13px}
+.pin.a{background:#2f9e44}.pin.b{background:#c92a2a}
+.btn.small{min-height:36px;padding:4px 10px;font-size:13px;flex:none}
+.option{border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-top:8px;cursor:pointer}
+.option:hover{background:var(--soft)}.option.on{border-color:var(--route);background:#f8f6ff;cursor:default}
+.option:focus-visible{outline:3px solid #ffd8a8;outline-offset:2px}
+.ohead{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}.ohead>b{font-size:20px;font-weight:800}
+.ride{display:inline-block;background:#ede9fe;color:#4c2ea8;border-radius:6px;padding:1px 7px;font-size:13px;font-weight:600}
+.ride.second{background:#fff0e6;color:#a63f05}
+.option small{color:var(--muted);display:block}
+.steps{margin:10px 0 2px;padding-left:22px}.steps li{margin:7px 0}.steps small{display:block;color:var(--muted);font-size:13px}
+.fresh{display:flex;align-items:center;gap:7px;font-size:14px;margin:8px 0 0}
+.fresh i{flex:none;width:10px;height:10px;border-radius:50%;background:#2f9e44}.fresh.aging i{background:#f59f00}.fresh.old i{background:#adb5bd}
+.stop.sometimes .dot{background:#fff!important;box-shadow:0 0 0 2px var(--route),inset 0 0 0 2px #fff}
+.stop.sometimes b{font-style:italic}
+.tag{display:inline-block;font-size:11px;font-weight:700;color:#995c00;background:#fff3bf;border-radius:4px;padding:0 5px;margin-left:4px;vertical-align:1px}
+.times{width:100%;border-collapse:collapse;font-size:14px}
+.times th{text-align:left;font-weight:400;padding:7px 8px 7px 0}.times td{text-align:right;white-space:nowrap}
+.times td small{display:block;color:var(--muted);font-size:12px}.times tr+tr{border-top:1px solid var(--line)}
+.goend{font:800 12px Figtree,sans-serif;color:#fff;border-radius:50%;width:24px;height:24px;display:grid;place-items:center;border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.35)}
 @media(max-width:760px){main{grid-template-columns:1fr;grid-template-rows:50vh auto}#map{order:-1}aside{border-right:0;overflow:visible}body{display:block}}
 </style>
 </head>
 <body>
 <header>
   <div class="brand">Ruta<span>GO</span></div>
-  <div class="sub">Trips recorded with RutaGO Mapper · <a href="editor.html" style="color:var(--orange);font-weight:600">Route editor</a> · <a href="privacy.html" style="color:var(--muted)">Privacy</a></div>
+  <div class="sub">Jeepney, UV Express and bus routes, recorded by riders · <a href="editor.html" style="color:var(--orange);font-weight:600">Route editor</a> · <a href="privacy.html" style="color:var(--muted)">Privacy</a></div>
   <span id="cloud" class="cloudbox"></span>
   <label class="btn" for="files">Open trip files</label>
   <input id="files" type="file" accept=".json,application/json" multiple hidden>
 </header>
 <main>
   <aside>
-    <div class="sect"><div class="views" role="group" aria-label="Show"><button data-view="trips" aria-pressed="true">Trips</button><button data-view="routes" aria-pressed="false">Routes</button></div><div id="list"></div></div>
+    <div class="sect"><div class="views" role="group" aria-label="Show"><button data-view="go" aria-pressed="true">Find a ride</button><button data-view="routes" aria-pressed="false">Routes</button><button data-view="trips" aria-pressed="false">Trips</button></div><div id="list"></div></div>
     <div id="detail"></div>
   </aside>
   <div id="map"></div>
@@ -220,7 +245,7 @@ let selectedLine = null;
 map.on('zoomend', () => { if (selectedLine) drawArrows(selectedLine, arrowLayer, map); else arrowLayer.clearLayers(); });
 
 function draw() {
-  layer.clearLayers();
+  layer.clearLayers(); goLayer.clearLayers();
   selectedLine = null;
   const bounds = [];
   trips.forEach((t, i) => {
@@ -320,12 +345,27 @@ function sharing(t) {
 }
 function render() {
   document.querySelectorAll('[data-view]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.view === view)));
-  if (view === 'routes') { routes = window.RutaGOMerge ? RutaGOMerge.buildRoutes(trips, (t) => clean(t).map((p) => [p.lat, p.lon])) : []; renderRouteList(); renderRouteDetail(); drawRoutes(); return; }
+  if (view === 'go') { ensureRoutes(); renderGo(); renderGoResults(); drawGo(); return; }
+  if (view === 'routes') { ensureRoutes(); renderRouteList(); renderRouteDetail(); drawRoutes(); return; }
   renderList(); renderDetail(); draw();
 }
 
+// Routes are rebuilt only when the trips change (it takes a moment with long rides).
+let routesSig = '', places = [];
+function ensureRoutes() {
+  const sig = trips.map((t) => [t.id, (t.points || []).length, (t.marks || []).length, (t.marks || []).filter((m) => m.optional).length, t.via || '', t.signboard || ''].join(':')).join('|');
+  if (sig === routesSig) return;
+  routesSig = sig;
+  routes = window.RutaGOMerge
+    ? RutaGOMerge.buildRoutes(trips, (t) => clean(t).map((p) => [p.lat, p.lon]), (t) => clean(t).map((p) => ({ lat: p.lat, lon: p.lon, t: t.drawn ? null : p.t })))
+    : [];
+  places = window.RutaGOMerge ? RutaGOMerge.places(routes) : [];
+  if (goFrom && goTo) runSearch();
+  goFit = true; // new routes: show them
+}
+
 // --- routes: trips with the same vehicle and signboard, merged (see merge.js) ---
-let view = 'trips', routes = [], selRoute = null;
+let view = 'go', routes = [], selRoute = null;
 function renderRouteList() {
   const el = document.getElementById('list');
   if (!routes.length) { el.innerHTML = '<p class="empty">No routes yet. Routes appear when trips are loaded.</p>'; return; }
@@ -342,15 +382,38 @@ function renderRouteDetail() {
   const r = routes.find((x) => x.key === selRoute);
   if (!r) { el.innerHTML = routes.length ? '<div class="sect"><p class="note">Trips with the same vehicle and signboard are merged into one route. Pick a route to see its stops and how the trips differ.</p></div>' : ''; return; }
   const main = r.trips.find((t) => t.id === r.mainTripId);
+  const rides = r.trips.filter((t) => !t.drawn).length, drawnN = r.trips.length - rides;
+  const fresh = freshness(r.lastRidden);
+  // The stop line: start, the marked stops in order, end. Stops right at either end merge into it.
+  const END_M = 200, n = r.trips.length;
+  const first = r.line[0], last = r.line[r.line.length - 1];
+  const startStops = r.stops.filter((s) => s.along < END_M), endStops = r.stops.filter((s) => s.along > r.lengthM - END_M && s.along >= END_M);
+  const mid = r.stops.filter((s) => !startStops.includes(s) && !endStops.includes(s));
+  const stopSub = (s) => [s.label && s.kind === 'terminal' ? 'Terminal' : '', `Marked on ${s.count} of ${n} trip${n === 1 ? '' : 's'}`, ...s.notes].filter(Boolean).join(' · ');
+  const endRow = (name, kind, list, ll) => ({ label: name || list.map((s) => s.label).find(Boolean) || kind, sub: [kind, ...list.map((s) => (s.label && s.label !== name ? s.label : '')), ...list.flatMap((s) => s.notes)].filter(Boolean).join(' · '), ll, color: kind === 'Start' ? '#2f9e44' : '#c92a2a' });
+  const rows = [
+    endRow(r.from, 'Start', startStops, first),
+    ...mid.map((s) => ({ label: s.label || (s.kind === 'terminal' ? 'Terminal' : 'Stop'), sub: stopSub(s), ll: [s.lat, s.lon], color: s.kind === 'terminal' ? '#1971c2' : '#5f3dc4', sometimes: s.optional })),
+    endRow(r.to, 'End', endStops, last),
+  ];
+  const bands = window.RutaGOMerge ? RutaGOMerge.timeBands(r.rides || []) : [];
+  const missing = window.RutaGOMerge ? RutaGOMerge.BANDS.filter((b) => !bands.some((x) => x.key === b.key) && b.key !== 'night' && b.key !== 'early') : [];
   el.innerHTML = `<div class="sect">
     <h1 class="title">${esc(r.title)}</h1>
-    <div class="chips"><span class="chip">${esc(MODE[r.mode] || r.mode || '')}</span>${r.fares.map((f) => `<span class="chip">Fare ₱${esc(f)}</span>`).join('')}<span class="chip">${km(r.lengthM)}</span></div>
+    <div class="chips">${r.signboard ? `<span class="chip sign">“${esc(r.signboard)}”</span>` : ''}<span class="chip">${esc(MODE[r.mode] || r.mode || '')}</span>${r.fares.map((f) => `<span class="chip">Fare ₱${esc(f)}</span>`).join('')}${(r.vias || []).map((v) => `<span class="chip">via ${esc(v)}</span>`).join('')}<span class="chip">${km(r.lengthM)}</span></div>
     ${r.from || r.to ? `<div class="note">${esc(r.from || '?')} → ${esc(r.to || '?')}</div>` : ''}
+    <p class="fresh ${fresh.cls}"><i></i><span>${esc(fresh.text)} · ${rides} ride${rides === 1 ? '' : 's'}${drawnN ? ` + ${drawnN} drawn` : ''}</span></p>
     ${r.hints.map((h) => `<p class="hint">${esc(h)}</p>`).join('')}
   </div>
-  <div class="sect"><h2>Stops riders marked</h2>
-    ${r.stops.length ? `<ol class="stops">${r.stops.map((s) => `<li class="stop"><time></time><span class="dot" style="background:${s.kind === 'terminal' ? '#1971c2' : '#2f9e44'}"></span>
-      <div><b>${esc(s.label || (s.kind === 'terminal' ? 'Terminal' : 'Stop'))}</b><small>Marked on ${s.count} of ${r.trips.length} trip${r.trips.length === 1 ? '' : 's'}${s.optional ? ' · not every trip stops here' : ''}${s.notes.length ? ' · ' + esc(s.notes.join(' · ')) : ''}</small></div></li>`).join('')}</ol>` : '<p class="note">No stops marked yet.</p>'}
+  <div class="sect"><h2>Stops, in order</h2>
+    <ol class="stops">${rows.map((s) => `<li class="stop${s.sometimes ? ' sometimes' : ''}" tabindex="0" data-ll="${s.ll[0]},${s.ll[1]}"><time></time><span class="dot" style="background:${s.color}"></span>
+      <div><b>${esc(s.label)}</b>${s.sometimes ? '<span class="tag">SOMETIMES</span>' : ''}<small>${esc(s.sub)}${s.sometimes ? ' · not every trip stops here' : ''}</small></div></li>`).join('')}</ol>
+    ${mid.length ? '' : '<p class="note">No stops marked along the way yet.</p>'}
+  </div>
+  <div class="sect"><h2>How long the ride takes</h2>
+    ${bands.length ? `<table class="times">${bands.map((b) => `<tr><th>${esc(b.label)}</th><td><b>${b.count > 1 && b.maxMs - b.minMs > 60000 ? `${dur(b.minMs)} – ${dur(b.maxMs)}` : dur(b.medianMs)}</b><small>${b.count} ride${b.count === 1 ? '' : 's'}</small></td></tr>`).join('')}</table>
+    <p class="note">From pulling out to arriving, on rides that covered most of the route.${missing.length ? ` No rides yet in the ${orList(missing.map((b) => b.label.split(' (')[0].toLowerCase()))}: a ride then will show how traffic changes it.` : ''}</p>`
+    : '<p class="note">No timed rides yet. Record a ride on this route with RutaGO Mapper.</p>'}
   </div>
   <div class="sect"><h2>Trips in this route</h2>
     <p class="note">Main line: <b>${esc(main ? main.title : '')}</b>${main && main.drawn ? ' (drawn)' : ''}, the trip that agrees most with the others.</p>
@@ -358,7 +421,7 @@ function renderRouteDetail() {
   </div>`;
 }
 function drawRoutes() {
-  layer.clearLayers(); arrowLayer.clearLayers(); selectedLine = null;
+  layer.clearLayers(); arrowLayer.clearLayers(); goLayer.clearLayers(); selectedLine = null;
   const bounds = [];
   routes.forEach((r, i) => {
     const on = r.key === selRoute;
@@ -381,11 +444,138 @@ function drawRoutes() {
   if (selectedLine) drawArrows(selectedLine, arrowLayer, map);
 }
 
+// --- find a ride (A to B) ---
+let goFrom = null, goTo = null, goPick = 'from', goResults = [], goSel = 0, goFit = true;
+const goLayer = L.layerGroup().addTo(map);
+function goHint() {
+  if (!places.length) return 'Loading routes…';
+  const which = goPick === 'from' ? '<b>A</b> (where you are)' : '<b>B</b> (where you’re going)';
+  return `Type a place, or tap the map to set ${which}.`;
+}
+function setGoPoint(which, p) {
+  if (which === 'from') goFrom = p; else goTo = p;
+  goPick = which === 'from' && !goTo ? 'to' : which;
+  runSearch();
+  goFit = true;
+  render();
+}
+function runSearch() {
+  goResults = goFrom && goTo && window.RutaGOMerge ? RutaGOMerge.search(routes, goFrom, goTo) : [];
+  goSel = 0;
+}
+function useMyLocation() {
+  const h = document.getElementById('gohint');
+  if (!navigator.geolocation) { if (h) h.textContent = 'This browser can’t share your location. Tap the map instead.'; return; }
+  if (h) h.textContent = 'Finding you…';
+  navigator.geolocation.getCurrentPosition(
+    (pos) => setGoPoint('from', { lat: pos.coords.latitude, lon: pos.coords.longitude, name: 'My location' }),
+    () => { if (h) h.textContent = 'Couldn’t get your location. Tap the map to set A instead.'; },
+    { enableHighAccuracy: true, timeout: 10000 },
+  );
+}
+function renderGo() {
+  const el = document.getElementById('list');
+  el.innerHTML = `<form class="goform" onsubmit="return false">
+    <h1 class="title" style="font-size:22px;margin-top:4px">Where are you going?</h1>
+    <label for="gofrom">From</label>
+    <div class="gorow"><span class="pin a">A</span><input id="gofrom" list="goplaces" autocomplete="off" placeholder="A place, or tap the map" value="${esc(goFrom ? goFrom.name : '')}"><button type="button" class="btn ghost small" id="gome">My location</button></div>
+    <label for="goto">To</label>
+    <div class="gorow"><span class="pin b">B</span><input id="goto" list="goplaces" autocomplete="off" placeholder="A place, or tap the map" value="${esc(goTo ? goTo.name : '')}"><button type="button" class="btn ghost small" id="goswap" title="Swap From and To">Swap</button></div>
+    <datalist id="goplaces">${places.map((p) => `<option value="${esc(p.name)}">`).join('')}</datalist>
+    <p class="note" id="gohint">${goHint()}</p>
+  </form>`;
+}
+function fareText(o) {
+  const f = o.legs.map((g) => (g.fares && g.fares.length === 1 ? Number(g.fares[0]) : NaN));
+  if (f.every((x) => !isNaN(x))) return ` · ₱${f.reduce((a, b) => a + b, 0)} fare`;
+  const known = o.legs.filter((g) => g.fares && g.fares.length).map((g) => `₱${g.fares.join('/₱')}`);
+  return known.length ? ` · fare ${known.join(' + ')}${known.length < o.legs.length ? ' + ?' : ''}` : '';
+}
+function stepsHtml(o) {
+  const li = [];
+  const walk = (w, where) => { if (w.m >= 30) li.push(`<li>Walk ${km(w.m)} ${where}<small>About ${dur((w.m * 1.3) / 1.2 * 1000)}</small></li>`); };
+  o.legs.forEach((g, k) => {
+    const next = o.legs[k + 1];
+    walk(o.walks[k], k === 0 ? `to ${g.boardName ? esc(g.boardName) : 'the pick-up spot on the map'}` : `to ${g.boardName ? esc(g.boardName) : 'the next pick-up spot'} and change rides`);
+    const off = g.alightName ? esc(g.alightName) : next && next.boardName ? `near ${esc(next.boardName)}` : 'the spot marked on the map';
+    li.push(`<li>Ride the <b>${esc(MODE[g.mode] || g.mode)}</b>${g.signboard ? ` signed <b>“${esc(g.signboard)}”</b>` : ` <b>${esc(g.title)}</b>`}${g.fares && g.fares.length ? ` (₱${esc(g.fares.join(' / ₱'))})` : ''}${k === 0 && g.boardName ? ` from ${esc(g.boardName)}` : ''}. Get off at ${off}.
+      <small>${km(g.rideM)}, about ${dur(g.rideMs)}${g.drawn ? ' (estimated: this part is drawn, not ridden yet)' : ''}</small></li>`);
+  });
+  const lastWalk = o.walks[o.walks.length - 1];
+  if (lastWalk.m >= 30) li.push(`<li>Walk ${km(lastWalk.m)} to ${esc(goTo.name.startsWith('Near ') || goTo.name.startsWith('Pinned') ? 'where you’re going' : goTo.name)}<small>About ${dur((lastWalk.m * 1.3) / 1.2 * 1000)}</small></li>`);
+  else li.push(`<li>You’re there.</li>`);
+  return `<ol class="steps">${li.join('')}</ol>`;
+}
+function renderGoResults() {
+  const el = document.getElementById('detail');
+  const nRoutes = routes.length;
+  if (!goFrom || !goTo) {
+    el.innerHTML = `<div class="sect"><h2>How it works</h2><p class="note" style="margin-top:0">RutaGO plans rides from routes that riders actually rode and recorded with RutaGO Mapper: ${nRoutes} route${nRoutes === 1 ? '' : 's'} so far. It finds direct rides and rides with one transfer, with a walk of up to about 10 minutes at each end.</p></div>`;
+    return;
+  }
+  if (!goResults.length) {
+    el.innerHTML = `<div class="sect"><h2>No ride found yet</h2><p class="note" style="margin-top:0">None of the ${nRoutes} routes RutaGO knows goes from A to B, even with one transfer and a walk of up to about 10 minutes at each end. RutaGO only knows routes riders have recorded so far. Try a place closer to a route on the map.</p></div>`;
+    return;
+  }
+  el.innerHTML = `<div class="sect"><h2>${goResults.length} way${goResults.length === 1 ? '' : 's'} to get there</h2>
+    ${goResults.map((o, i) => `<div class="option${i === goSel ? ' on' : ''}" data-opt="${i}" tabindex="0">
+      <div class="ohead"><b>${dur(o.totalMs)}</b><span>${o.legs.map((g, k) => `<span class="ride${k ? ' second' : ''}">${esc(MODE[g.mode] || g.mode)}: ${esc(g.signboard || g.title)}</span>`).join(' → ')}</span></div>
+      <small>${o.kind === 'direct' ? 'No transfer' : '1 transfer'} · ${km(o.walkM)} walking${fareText(o)}</small>
+      ${i === goSel ? stepsHtml(o) : ''}
+    </div>`).join('')}
+    <p class="note">Times come from real recorded rides and include walking (and 5 minutes' wait when changing rides). Traffic and waiting at the terminal can change them. Fares are what riders paid for the whole ride; a shorter ride may cost less.</p>
+  </div>`;
+}
+function drawGo() {
+  layer.clearLayers(); arrowLayer.clearLayers(); goLayer.clearLayers(); selectedLine = null;
+  const bounds = [];
+  const o = goResults[goSel];
+  // All known routes in colour (faded once there's a result), so riders see what RutaGO covers.
+  routes.forEach((r, i) => L.polyline(r.line, { color: o ? '#868e96' : COLORS[i % COLORS.length], weight: o ? 4 : 5, opacity: o ? 0.4 : 0.75, interactive: false }).addTo(layer));
+  if (o) {
+    o.walks.forEach((w) => { if (w.m >= 10) L.polyline([[w.from.lat, w.from.lon], [w.to.lat, w.to.lon]], { color: '#495057', weight: 4, dashArray: '2 8', interactive: false }).addTo(goLayer); });
+    o.legs.forEach((g, k) => {
+      L.polyline(g.path, { color: '#fff', weight: 13, opacity: 0.95, interactive: false }).addTo(goLayer);
+      const ln = L.polyline(g.path, { color: k ? '#E8590C' : '#5f3dc4', weight: 8, bubblingMouseEvents: false }).bindPopup(`<b>${esc(MODE[g.mode] || g.mode)}: ${esc(g.signboard || g.title)}</b><br>${km(g.rideM)}, about ${esc(dur(g.rideMs))}`).addTo(goLayer);
+      if (k === 0) selectedLine = ln;
+      [[g.board, 'Get on' + (g.boardName ? `: ${g.boardName}` : '')], [g.alight, 'Get off' + (g.alightName ? `: ${g.alightName}` : '')]].forEach(([p, txt]) =>
+        L.circleMarker([p.lat, p.lon], { radius: 7, color: k ? '#E8590C' : '#5f3dc4', weight: 3, fillColor: '#fff', fillOpacity: 1, bubblingMouseEvents: false }).bindPopup(esc(txt)).addTo(goLayer));
+      bounds.push(...g.path);
+    });
+  }
+  [[goFrom, 'A', '#2f9e44'], [goTo, 'B', '#c92a2a']].forEach(([p, t, c]) => {
+    if (!p) return;
+    L.marker([p.lat, p.lon], { icon: L.divIcon({ className: '', html: `<div class="goend" style="background:${c}">${t}</div>`, iconSize: [24, 24], iconAnchor: [12, 12] }), keyboard: false })
+      .bindPopup(esc(p.name)).addTo(goLayer);
+    bounds.push([p.lat, p.lon]);
+  });
+  if (goFit) {
+    goFit = false;
+    if (bounds.length > 1) map.fitBounds(bounds, { padding: [40, 40], maxZoom: 16 });
+    else if (bounds.length === 1) map.setView(bounds[0], 15);
+    else if (routes.length) map.fitBounds(routes.flatMap((r) => r.line), { padding: [30, 30] });
+  }
+  if (selectedLine) drawArrows(selectedLine, arrowLayer, map);
+}
+const orList = (a) => (a.length < 2 ? a.join('') : `${a.slice(0, -1).join(', ')} or ${a[a.length - 1]}`);
+function freshness(t) {
+  if (!t) return { text: 'Drawn only, not ridden yet', cls: 'old' };
+  const days = Math.floor((Date.now() - t) / 86400000);
+  const ago = days <= 0 ? 'today' : days === 1 ? 'yesterday' : days < 60 ? `${days} days ago` : `${Math.round(days / 30)} months ago`;
+  return { text: `Last ridden ${ago} (${day(t)})`, cls: days <= 30 ? 'ok' : days <= 90 ? 'aging' : 'old' };
+}
+
 // --- events ---
 document.getElementById('files').addEventListener('change', (e) => { openFiles([...e.target.files]); e.target.value = ''; });
 document.addEventListener('click', (e) => {
   const v = e.target.closest('[data-view]');
-  if (v) { view = v.dataset.view; render(); return; }
+  if (v) { view = v.dataset.view; goFit = true; render(); return; }
+  if (e.target.id === 'gome') { useMyLocation(); return; }
+  if (e.target.id === 'goswap') { [goFrom, goTo] = [goTo, goFrom]; runSearch(); render(); return; }
+  const opt = e.target.closest('[data-opt]');
+  if (opt) { if (goSel !== +opt.dataset.opt) { goSel = +opt.dataset.opt; goFit = true; render(); } return; }
+  const ll = e.target.closest('.stop[data-ll]');
+  if (ll) { const [la, lo] = ll.dataset.ll.split(',').map(Number); map.setView([la, lo], 17); return; }
   const rt = e.target.closest('.route[data-route]');
   if (rt) { selRoute = rt.dataset.route; render(); return; }
   if (e.target.id === 'allroutes') { selRoute = null; render(); return; }
@@ -399,7 +589,25 @@ document.addEventListener('click', (e) => {
   const stop = e.target.closest('.stop[data-mark]');
   if (stop && markRefs[stop.dataset.mark]) { const m = markRefs[stop.dataset.mark]; map.setView(m.getLatLng(), 17); m.openPopup(); }
 });
-document.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches('.trip,.stop,.route')) e.target.click(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches('.trip,.stop,.route,.option')) e.target.click(); });
+document.addEventListener('focusin', (e) => { if (e.target.id === 'gofrom') goPick = 'from'; else if (e.target.id === 'goto') goPick = 'to'; else return; const h = document.getElementById('gohint'); if (h) h.innerHTML = goHint(); });
+document.addEventListener('change', (e) => {
+  if (e.target.id !== 'gofrom' && e.target.id !== 'goto') return;
+  const which = e.target.id === 'gofrom' ? 'from' : 'to';
+  const txt = e.target.value.trim();
+  if (!txt) { if (which === 'from') goFrom = null; else goTo = null; goResults = []; render(); return; }
+  const k = RutaGOMerge.norm(txt);
+  const p = places.find((x) => RutaGOMerge.norm(x.name) === k) || places.find((x) => RutaGOMerge.norm(x.name).includes(k));
+  if (!p) { const h = document.getElementById('gohint'); if (h) h.innerHTML = `<b style="color:#c92a2a">“${esc(txt)}” isn't a place RutaGO knows yet.</b> Pick one from the list, or tap the map.`; return; }
+  setGoPoint(which, { lat: p.lat, lon: p.lon, name: p.name });
+});
+map.on('click', (e) => {
+  if (view !== 'go') return;
+  const pt = { lat: e.latlng.lat, lon: e.latlng.lng };
+  let near = null, bd = 250;
+  places.forEach((p) => { const d = hav(pt, p); if (d < bd) { bd = d; near = p; } });
+  setGoPoint(goPick, { ...pt, name: near ? `Near ${near.name}` : 'Pinned spot on the map' });
+});
 let depth = 0;
 addEventListener('dragenter', (e) => { e.preventDefault(); depth++; document.body.classList.add('dragging'); });
 addEventListener('dragleave', () => { if (--depth <= 0) { depth = 0; document.body.classList.remove('dragging'); } });
