@@ -242,7 +242,7 @@
   const TRANSFER_MAX_M = 400;  // furthest walk between two rides
   const MIN_RIDE_M = 300;      // shorter rides aren't worth it
   const WALK_MPS = 1.2, WALK_DETOUR = 1.3, DRAWN_MPS = 15 / 3.6, TRANSFER_WAIT_MS = 5 * 60000;
-  const walkMs = (m) => (m * WALK_DETOUR) / WALK_MPS;
+  const walkMs = (m) => ((m * WALK_DETOUR) / WALK_MPS) * 1000; // milliseconds
 
   function thin(arr, max) {
     if (arr.length <= max) return arr;
@@ -265,7 +265,7 @@
   function rideTime(line, n1, n2) {
     const a = timeAt(line, n1), b = timeAt(line, n2);
     if (a != null && b != null && b > a) return b - a;
-    return (n2.s - n1.s) / DRAWN_MPS;
+    return ((n2.s - n1.s) / DRAWN_MPS) * 1000; // milliseconds
   }
   /** The part of the line between two spots, as [[lat, lon]...]. */
   function piece(line, n1, n2) {
@@ -285,8 +285,8 @@
       if (d < bd) { bd = d; best = st.label; }
     });
     if (best) return best;
-    if (L.route.from && gap(L.xy[0], here) < 300) return L.route.from;
-    if (L.route.to && gap(L.xy[L.xy.length - 1], here) < 300) return L.route.to;
+    if (L.fromName && gap(L.xy[0], here) < 300) return L.fromName;
+    if (L.toName && gap(L.xy[L.xy.length - 1], here) < 300) return L.toName;
     return null;
   }
 
@@ -333,16 +333,34 @@
     const P = projector(from.lat);
     const A = P([from.lat, from.lon]), B = P([to.lat, to.lon]);
     const lines = [];
-    routes.forEach((r) => (r.members || []).forEach((m) => {
-      const pts = thin(m.pts.filter((p) => p && p.lat != null), 900);
-      if (pts.length < 2) return;
+    const addLine = (r, m, pts, extra) => {
       const xy = pts.map((p) => P([p.lat, p.lon]));
       const cum = cumulative(xy);
       let depIdx = cum.findIndex((c) => c >= 150);
       if (depIdx < 1) depIdx = 1;
-      const L = { route: r, member: m, pts, xy, cum, depIdx };
+      const L = { route: r, member: m, pts, xy, cum, depIdx, fromName: r.from, toName: r.to, ...extra };
       L.stops = fixedStops(L, P);
       lines.push(L);
+    };
+    routes.forEach((r) => (r.members || []).forEach((m) => {
+      const pts = thin(m.pts.filter((p) => p && p.lat != null), 900);
+      if (pts.length < 2) return;
+      const first = P([pts[0].lat, pts[0].lon]), last = P([pts[pts.length - 1].lat, pts[pts.length - 1].lon]);
+      let len = 0;
+      for (let i = 1; i < pts.length; i++) len += Math.hypot(...[0, 1].map((k) => P([pts[i].lat, pts[i].lon])[k] - P([pts[i - 1].lat, pts[i - 1].lon])[k]));
+      if (gap(first, last) < 150 && len > 1000) {
+        // A loop (like UP Ikot): go round twice so a ride can pass the starting point. Same direction only.
+        const period = pts[0].t != null && pts[pts.length - 1].t != null ? pts[pts.length - 1].t - pts[0].t : null;
+        const twice = pts.concat(pts.slice(1).map((p) => ({ ...p, t: period != null && p.t != null ? p.t + period : null })));
+        addLine(r, m, twice, { loop: true });
+        return;
+      }
+      addLine(r, m, pts, {});
+      // The same road the other way, as an estimate until someone records the return trip.
+      // Times are the forward ride's, mirrored, so traffic along the way is roughly kept.
+      const tEnd = pts[pts.length - 1].t;
+      const back = pts.slice().reverse().map((p) => ({ ...p, t: p.t != null && tEnd != null ? tEnd - p.t : null }));
+      addLine(r, m, back, { estimate: true, fromName: r.to, toName: r.from });
     }));
     const leg = (L, n1, n2) => {
       const board = lerp(L, n1), alight = lerp(L, n2);
@@ -351,10 +369,15 @@
         path: piece(L, n1, n2), board: { lat: board.lat, lon: board.lon }, alight: { lat: alight.lat, lon: alight.lon },
         boardName: placeName(L, P, [board.lat, board.lon]), alightName: placeName(L, P, [alight.lat, alight.lon]),
         rideM: n2.s - n1.s, rideMs: rideTime(L, n1, n2), drawn: L.member.drawn, tripTitle: L.member.title,
+        estimate: !!L.estimate, // the route used backwards: nobody has recorded this direction yet
       };
     };
     const best = new Map(); // one option per route (or route pair), the quickest
-    const offer = (key, opt) => { const o = best.get(key); if (!o || opt.totalMs < o.totalMs) best.set(key, opt); };
+    const offer = (key, opt) => {
+      opt.estimate = opt.legs.some((g) => g.estimate);
+      const o = best.get(key);
+      if (!o || (o.estimate && !opt.estimate) || (o.estimate === opt.estimate && opt.totalMs < o.totalMs)) best.set(key, opt);
+    };
 
     // Direct rides.
     lines.forEach((L) => {
@@ -402,7 +425,9 @@
     });
 
     // A transfer that is barely different from a direct ride on the same first route isn't worth showing.
-    const opts = [...best.values()].sort((a, b) => a.totalMs - b.totalMs);
+    // Quickest first, but an estimate (a direction nobody has ridden) needs to be 5 minutes quicker to come first.
+    const rank = (o) => o.totalMs + (o.estimate ? 5 * 60000 : 0);
+    const opts = [...best.values()].sort((a, b) => rank(a) - rank(b));
     const direct = new Map(opts.filter((o) => o.kind === 'direct').map((o) => [o.legs[0].routeKey, o]));
     return opts.filter((o) => o.kind === 'direct' || !(direct.has(o.legs[0].routeKey) && direct.get(o.legs[0].routeKey).totalMs <= o.totalMs + 3 * 60000)).slice(0, max);
   }

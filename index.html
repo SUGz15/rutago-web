@@ -499,7 +499,7 @@ function stepsHtml(o) {
     walk(o.walks[k], k === 0 ? `to ${g.boardName ? esc(g.boardName) : 'the pick-up spot on the map'}` : `to ${g.boardName ? esc(g.boardName) : 'the next pick-up spot'} and change rides`);
     const off = g.alightName ? esc(g.alightName) : next && next.boardName ? `near ${esc(next.boardName)}` : 'the spot marked on the map';
     li.push(`<li>Ride the <b>${esc(MODE[g.mode] || g.mode)}</b>${g.signboard ? ` signed <b>“${esc(g.signboard)}”</b>` : ` <b>${esc(g.title)}</b>`}${g.fares && g.fares.length ? ` (₱${esc(g.fares.join(' / ₱'))})` : ''}${k === 0 && g.boardName ? ` from ${esc(g.boardName)}` : ''}. Get off at ${off}.
-      <small>${km(g.rideM)}, about ${dur(g.rideMs)}${g.drawn ? ' (estimated: this part is drawn, not ridden yet)' : ''}</small></li>`);
+      <small>${km(g.rideM)}, about ${dur(g.rideMs)}${g.estimate ? ' (estimate: nobody has recorded this direction yet, so this assumes the jeep or bus takes the same road back)' : g.drawn ? ' (estimated: this part is drawn, not ridden yet)' : ''}</small></li>`);
   });
   const lastWalk = o.walks[o.walks.length - 1];
   if (lastWalk.m >= 30) li.push(`<li>Walk ${km(lastWalk.m)} to ${esc(goTo.name.startsWith('Near ') || goTo.name.startsWith('Pinned') ? 'where you’re going' : goTo.name)}<small>About ${dur((lastWalk.m * 1.3) / 1.2 * 1000)}</small></li>`);
@@ -521,9 +521,10 @@ function renderGoResults() {
     ${goResults.map((o, i) => `<div class="option${i === goSel ? ' on' : ''}" data-opt="${i}" tabindex="0">
       <div class="ohead"><b>${dur(o.totalMs)}</b><span>${o.legs.map((g, k) => `<span class="ride${k ? ' second' : ''}">${esc(MODE[g.mode] || g.mode)}: ${esc(g.signboard || g.title)}</span>`).join(' → ')}</span></div>
       <small>${o.kind === 'direct' ? 'No transfer' : '1 transfer'} · ${km(o.walkM)} walking${fareText(o)}</small>
+      ${o.estimate ? '<small style="color:#a63f05;font-weight:600">Estimate: return direction not ridden yet</small>' : ''}
       ${i === goSel ? stepsHtml(o) : ''}
     </div>`).join('')}
-    <p class="note">Times come from real recorded rides and include walking (and 5 minutes' wait when changing rides). Traffic and waiting at the terminal can change them. Fares are what riders paid for the whole ride; a shorter ride may cost less.</p>
+    <p class="note">Times come from real recorded rides and include walking (and 5 minutes' wait when changing rides). A dashed line is an estimate: a route used in the direction nobody has recorded yet. Traffic and waiting at the terminal can change them. Fares are what riders paid for the whole ride; a shorter ride may cost less.</p>
   </div>`;
 }
 function drawGo() {
@@ -536,7 +537,7 @@ function drawGo() {
     o.walks.forEach((w) => { if (w.m >= 10) L.polyline([[w.from.lat, w.from.lon], [w.to.lat, w.to.lon]], { color: '#495057', weight: 4, dashArray: '2 8', interactive: false }).addTo(goLayer); });
     o.legs.forEach((g, k) => {
       L.polyline(g.path, { color: '#fff', weight: 13, opacity: 0.95, interactive: false }).addTo(goLayer);
-      const ln = L.polyline(g.path, { color: k ? '#E8590C' : '#5f3dc4', weight: 8, bubblingMouseEvents: false }).bindPopup(`<b>${esc(MODE[g.mode] || g.mode)}: ${esc(g.signboard || g.title)}</b><br>${km(g.rideM)}, about ${esc(dur(g.rideMs))}`).addTo(goLayer);
+      const ln = L.polyline(g.path, { color: k ? '#E8590C' : '#5f3dc4', weight: 8, dashArray: g.estimate ? '10 10' : null, bubblingMouseEvents: false }).bindPopup(`<b>${esc(MODE[g.mode] || g.mode)}: ${esc(g.signboard || g.title)}</b><br>${km(g.rideM)}, about ${esc(dur(g.rideMs))}`).addTo(goLayer);
       if (k === 0) selectedLine = ln;
       [[g.board, 'Get on' + (g.boardName ? `: ${g.boardName}` : '')], [g.alight, 'Get off' + (g.alightName ? `: ${g.alightName}` : '')]].forEach(([p, txt]) =>
         L.circleMarker([p.lat, p.lon], { radius: 7, color: k ? '#E8590C' : '#5f3dc4', weight: 3, fillColor: '#fff', fillOpacity: 1, bubblingMouseEvents: false }).bindPopup(esc(txt)).addTo(goLayer));
