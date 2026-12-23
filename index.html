@@ -168,6 +168,15 @@ const day = (t) => new Date(t).toLocaleDateString('en-PH', { weekday: 'short', m
 
 // --- state ---
 let trips = [];
+let me = null;          // signed-in user (set by the cloud code below)
+let reportFlags = {};   // route key -> { reporters, flagged }: riders who reported a change in the last 7 days
+const REPORT_KINDS = {
+  path: 'It takes a different road now',
+  not_running: "It doesn't run anymore (or not at this time)",
+  stop: 'A stop moved, or one was added or removed',
+  fare: 'The fare changed',
+  other: 'Something else',
+};
 let selected = null;
 const cloud = {}; // RutaGO cloud: trip id -> { public, mine }
 try { trips = JSON.parse(localStorage.getItem(KEY) || '[]'); } catch { trips = []; }
@@ -191,6 +200,8 @@ function routeAsTrip(r) {
     marks: (r.points || []).filter((p) => p.kind === 'stop').map((p) => ({ id: r.id + '-' + k, t: t0 + k++, lat: p.lat, lon: p.lon, kind: 'stop', label: p.name || `Stop ${k}`, note: '' })),
   };
 }
+// A drawn route copied from an official published map (e.g. UP Diliman's route maps): { type, name, url, date }.
+const officialOf = (t) => (t && t.drawn && t._route && t._route.source && t._route.source.type === 'official' ? t._route.source : null);
 function addFileText(text) {
   const data = JSON.parse(text);
   let n = 0;
@@ -284,7 +295,7 @@ function renderList() {
     return `<div class="trip ${t.id === selected ? 'on' : ''}" tabindex="0" data-id="${esc(t.id)}">
       <span class="sw" style="background:${COLORS[i % COLORS.length]}"></span>
       <div><b>${esc(t.title)}${cloud[t.id] && cloud[t.id].public ? ' <span style="font-size:12px;color:#2b8a3e">· Public</span>' : ''}</b><small>${esc(MODE[t.mode] || t.mode)} · ${t.drawn ? 'drawn ' : ''}${esc(day(t.startedAt))}</small>
-      <small>${t.drawn ? `${km(t.distanceM || distance(pts))} · ${(t.marks || []).length} stops · <b style="display:inline;color:#a63f05;font-weight:600">Drawn, not ridden yet</b>` : `${km(distance(pts))} · ${dur(end - t.startedAt)} · ${(t.marks || []).length} marks`}</small></div></div>`;
+      <small>${t.drawn ? `${km(t.distanceM || distance(pts))} · ${(t.marks || []).length} stops · <b style="display:inline;color:#a63f05;font-weight:600">${officialOf(t) ? 'Official route, not ridden yet' : 'Drawn, not ridden yet'}</b>` : `${km(distance(pts))} · ${dur(end - t.startedAt)} · ${(t.marks || []).length} marks`}</small></div></div>`;
   }).join('') + (selected ? `<button class="btn ghost" id="all" style="margin-top:8px">Show all trips</button>` : '');
 }
 function renderDetail() {
@@ -311,7 +322,9 @@ function renderDetail() {
       ${t.fare ? `<span class="chip">Fare ₱${esc(String(t.fare).replace(/^₱/, ''))}</span>` : ''}
     </div>
     <div class="note">${esc(t.from || '?')} → ${esc(t.to || '?')} · ${t.drawn ? 'drawn' : 'recorded'} ${esc(day(t.startedAt))}${t.drawn ? '' : ', ' + esc(clock(t.startedAt))}</div>
-    ${t.drawn ? `<p class="note" style="color:#a63f05;font-weight:600">Drawn, not ridden yet. Record a ride on it with RutaGO Mapper to confirm it.</p>
+    ${t.drawn ? `<p class="note" style="color:#a63f05;font-weight:600">${officialOf(t)
+      ? `Official route from ${esc(officialOf(t).name)}${officialOf(t).date ? ` (${esc(officialOf(t).date)})` : ''}, drawn on the map, not ridden yet.${officialOf(t).url ? ` <a href="${esc(officialOf(t).url)}" target="_blank" rel="noopener" style="color:inherit">See the source</a>.` : ''} Record a ride on it with RutaGO Mapper to confirm it.`
+      : 'Drawn, not ridden yet. Record a ride on it with RutaGO Mapper to confirm it.'}</p>
     <div class="grid"><div class="stat"><b>${km(t.distanceM || distance(pts))}</b><small>Length</small></div><div class="stat"><b>${(t.marks || []).length}</b><small>Stops</small></div></div>` : `
     <div class="grid">
       <div class="stat"><b>${dur(s.total)}</b><small>Total time</small></div>
@@ -374,7 +387,7 @@ function renderRouteList() {
     return `<div class="trip route ${r.key === selRoute ? 'on' : ''}" tabindex="0" data-route="${esc(r.key)}">
       <span class="sw" style="background:${COLORS[i % COLORS.length]}"></span>
       <div><b>${esc(r.title)}</b><small>${esc(MODE[r.mode] || r.mode || '')} · ${km(r.lengthM)}${r.fares.length ? ` · ₱${esc(r.fares.join(' / ₱'))}` : ''}</small>
-      <small>${rides} ride${rides === 1 ? '' : 's'}${drawn ? ` + ${drawn} drawn` : ''}${r.variants.some((v) => v.notes[0] !== 'Same road as the main line.') ? ' · has variants' : ''}</small></div></div>`;
+      <small>${rides} ride${rides === 1 ? '' : 's'}${drawn ? ` + ${drawn} drawn` : ''}${r.variants.some((v) => v.notes[0] !== 'Same road as the main line.') ? ' · has variants' : ''}${reportFlags[r.key] && reportFlags[r.key].flagged ? ' · <b style="display:inline;color:#c92a2a;font-weight:600">Reported issue</b>' : ''}</small></div></div>`;
   }).join('') + (selRoute ? '<button class="btn ghost" id="allroutes" style="margin-top:8px">Show all routes</button>' : '');
 }
 function renderRouteDetail() {
@@ -383,7 +396,8 @@ function renderRouteDetail() {
   if (!r) { el.innerHTML = routes.length ? '<div class="sect"><p class="note">Trips with the same vehicle and signboard are merged into one route. Pick a route to see its stops and how the trips differ.</p></div>' : ''; return; }
   const main = r.trips.find((t) => t.id === r.mainTripId);
   const rides = r.trips.filter((t) => !t.drawn).length, drawnN = r.trips.length - rides;
-  const fresh = freshness(r.lastRidden);
+  const src = r.lastRidden ? null : r.trips.map((x) => officialOf(trips.find((t) => t.id === x.id))).find(Boolean);
+  const fresh = src ? { text: `Official route (${src.name}${src.date ? `, ${src.date}` : ''}), not ridden yet`, cls: 'aging' } : freshness(r.lastRidden);
   // The stop line: start, the marked stops in order, end. Stops right at either end merge into it.
   const END_M = 200, n = r.trips.length;
   const first = r.line[0], last = r.line[r.line.length - 1];
@@ -414,6 +428,21 @@ function renderRouteDetail() {
     ${bands.length ? `<table class="times">${bands.map((b) => `<tr><th>${esc(b.label)}</th><td><b>${b.count > 1 && b.maxMs - b.minMs > 60000 ? `${dur(b.minMs)} – ${dur(b.maxMs)}` : dur(b.medianMs)}</b><small>${b.count} ride${b.count === 1 ? '' : 's'}</small></td></tr>`).join('')}</table>
     <p class="note">From pulling out to arriving, on rides that covered most of the route.${missing.length ? ` No rides yet in the ${orList(missing.map((b) => b.label.split(' (')[0].toLowerCase()))}: a ride then will show how traffic changes it.` : ''}</p>`
     : '<p class="note">No timed rides yet. Record a ride on this route with RutaGO Mapper.</p>'}
+  </div>
+  <div class="sect"><h2>Something changed on this route?</h2>
+    ${reportFlags[r.key] && reportFlags[r.key].flagged
+      ? `<p class="hint" style="background:#fff5f5;color:#c92a2a"><b>Reported issue:</b> ${reportFlags[r.key].reporters} riders said this route changed in the last 7 days. RutaGO is checking it.</p>`
+      : reportFlags[r.key] ? `<p class="note" style="margin-top:0">1 rider reported a change in the last 7 days. A second report flags the route for review.</p>` : ''}
+    ${me
+      ? `<form id="reportform" data-key="${esc(r.key)}" data-title="${esc(r.title)}" class="goform">
+        <label for="rkind">What changed?</label>
+        <select id="rkind" style="width:100%;font:15px Figtree,sans-serif;padding:8px;border:1px solid #cfd4de;border-radius:10px">${Object.entries(REPORT_KINDS).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}</select>
+        <label for="rnote">Details (optional)</label>
+        <textarea id="rnote" maxlength="500" rows="3" placeholder="Where, and what you saw. E.g. “Turns at Shuster St now, not Quirino Ave.”" style="width:100%;font:15px Figtree,sans-serif;padding:8px;border:1px solid #cfd4de;border-radius:10px"></textarea>
+        <button class="btn" style="margin-top:8px">Send report</button>
+        <p class="note" id="rmsg">Only RutaGO's reviewers see your report. When 2 different riders report a route within 7 days, it's flagged for review.</p>
+      </form>`
+      : '<p class="note" style="margin-top:0">Sign in (top right) to report a change. When 2 different riders report a route within 7 days, it’s flagged for review.</p>'}
   </div>
   <div class="sect"><h2>Trips in this route</h2>
     <p class="note">Main line: <b>${esc(main ? main.title : '')}</b>${main && main.drawn ? ' (drawn)' : ''}, the trip that agrees most with the others.</p>
@@ -591,6 +620,26 @@ document.addEventListener('click', (e) => {
   if (stop && markRefs[stop.dataset.mark]) { const m = markRefs[stop.dataset.mark]; map.setView(m.getLatLng(), 17); m.openPopup(); }
 });
 document.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches('.trip,.stop,.route,.option')) e.target.click(); });
+document.addEventListener('submit', async (e) => {
+  if (e.target.id !== 'reportform') return;
+  e.preventDefault();
+  const f = e.target, msg = document.getElementById('rmsg'), btn = f.querySelector('button');
+  btn.disabled = true; msg.textContent = 'Sending…';
+  const note = document.getElementById('rnote').value.trim();
+  const { error } = await supa.from('route_reports').insert({
+    route_key: f.dataset.key, route_title: f.dataset.title, kind: document.getElementById('rkind').value, note: note || null,
+  });
+  btn.disabled = false;
+  if (error) {
+    msg.innerHTML = error.code === '23505'
+      ? 'You already reported this route, and that report is still open. Thank you!'
+      : `<b style="color:#c92a2a">Couldn't send the report:</b> ${esc(error.message)}`;
+    return;
+  }
+  msg.innerHTML = '<b style="color:#2b8a3e">Thank you!</b> Your report was sent. RutaGO will check this route.';
+  f.querySelector('textarea').value = '';
+  loadReportFlags();
+});
 document.addEventListener('focusin', (e) => { if (e.target.id === 'gofrom') goPick = 'from'; else if (e.target.id === 'goto') goPick = 'to'; else return; const h = document.getElementById('gohint'); if (h) h.innerHTML = goHint(); });
 document.addEventListener('change', (e) => {
   if (e.target.id !== 'gofrom' && e.target.id !== 'goto') return;
@@ -645,6 +694,14 @@ async function uploadAll() {
   cloudMsg(isAdmin ? `Uploaded ${list.length} trips to RutaGO cloud.` : `Uploaded ${list.length} trips. RutaGO checks them before they are public.`);
   await loadCloud();
 }
+async function loadReportFlags() {
+  if (!supa) return;
+  const { data, error } = await supa.rpc('route_report_flags');
+  if (error) return; // not set up yet (supabase/route_reports.sql) or offline: show no flags
+  reportFlags = {};
+  (data || []).forEach((x) => (reportFlags[x.route_key] = { reporters: x.reporters, flagged: x.flagged }));
+  if (view === 'routes') { renderRouteList(); renderRouteDetail(); }
+}
 async function loadCloud() {
   const { data, error } = await supa.from('trips').select('id,user_id,is_public,status,data').order('started_at', { ascending: false });
   if (error) return cloudMsg(`Couldn't load cloud trips: ${error.message}`);
@@ -697,7 +754,7 @@ if (supa) {
   supa.auth.onAuthStateChange((_event, session) => {
     const next = session ? session.user : null;
     const changed = (next && next.id) !== (user && user.id);
-    user = next;
+    user = next; me = next;
     if (!changed) { renderCloud(); return; }
     (user ? supa.rpc('is_admin') : Promise.resolve({ data: false })).then(({ data }) => {
       isAdmin = data === true; renderCloud(); loadCloud();
@@ -705,7 +762,7 @@ if (supa) {
   });
 }
 renderCloud();
-if (supa) loadCloud(); // public trips, even when signed out
+if (supa) { loadCloud(); loadReportFlags(); } // public trips and report flags, even when signed out
 
 // Opened through web/serve.js: also show every trip file in web/trips.
 fetch('/trips').then((r) => (r.ok ? r.json() : [])).then((files) => {
