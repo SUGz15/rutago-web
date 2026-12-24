@@ -3,47 +3,52 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>RutaGO trips</title>
+<title>RutaGO: jeepney, UV and bus routes</title>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;800&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Knewave&family=Plus+Jakarta+Sans:wght@400;600;800&display=swap" rel="stylesheet">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect x=%271%27 y=%271%27 width=%2730%27 height=%2730%27 rx=%277%27 fill=%27%23FFB938%27 stroke=%27%2316130F%27 stroke-width=%272%27/%3E%3Ctext x=%2716%27 y=%2724%27 font-family=%27Arial Black,Arial,sans-serif%27 font-weight=%27900%27 font-size=%2220%22 text-anchor=%27middle%27 fill=%27%23E11B22%27%3ER%3C/text%3E%3Ctext x=%2715%27 y=%2723%27 font-family=%27Arial Black,Arial,sans-serif%27 font-weight=%27900%27 font-size=%2220%22 text-anchor=%27middle%27 fill=%27%2316130F%27%3ER%3C/text%3E%3C/svg%3E">
 <style>
-/* VOICE: a transit diagram you can study. IDEA: each trip reads like a train line, stops in order.
-   PICTURE: the street map with the route; beside it, the stop line. COLOUR: white, RutaGO orange, route purple.
-   TYPE: Figtree 800 for names, 400 for text. LAYOUT: list + trip line on the left, map on the right; stacked on phones. */
-:root{--bg:#fff;--ink:#1d2129;--muted:#687080;--line:#e6e8ee;--orange:#E8590C;--route:#5f3dc4;--soft:#f6f7fa}
+/* Brand: docs/brand.md. A loud jeepney logo on a calm page: mango + red logo, plain white panels, one sans.
+   LAYOUT: list + stop line on the left, map on the right; on phones the list is a rounded panel over the map. */
+:root{--bg:#fff;--ink:#16130F;--muted:#6B655B;--line:#E6E1D6;--mango:#FFB938;--red:#E11B22;--blue:#2F6FE4;--orange:#B4271E;--route:#5f3dc4;--soft:#F4F2ED;--font:'Plus Jakarta Sans',system-ui,sans-serif}
 *{box-sizing:border-box;min-width:0}
 html,body{margin:0;height:100%}
-body{font:15px/1.5 Figtree,system-ui,sans-serif;color:var(--ink);background:var(--bg);display:grid;grid-template-rows:auto 1fr}
-header{display:flex;align-items:center;gap:12px;padding:10px 16px;border-bottom:1px solid var(--line);flex-wrap:wrap}
-.brand{font-weight:800;font-size:22px;letter-spacing:-.01em}.brand span{color:var(--orange)}
+body{font:15px/1.5 var(--font);color:var(--ink);background:var(--bg);display:grid;grid-template-rows:auto 1fr}
+header{display:flex;align-items:center;gap:12px;padding:10px 16px;border-bottom:1px solid var(--line);flex-wrap:wrap;background:#fff;position:relative;z-index:1100}
+.brand{flex:none;background:var(--mango);border:2px solid var(--ink);border-radius:10px;padding:4px 10px 6px;box-shadow:0 3px 0 var(--ink);text-decoration:none;color:var(--ink)}
+.brand span{font:22px/1 Knewave,var(--font);text-shadow:2px 2px 0 var(--red);white-space:nowrap}
 header .sub{color:var(--muted);flex:1}
-.btn{font:600 15px Figtree,sans-serif;border:2px solid var(--orange);background:var(--orange);color:#fff;border-radius:10px;padding:8px 14px;cursor:pointer;min-height:40px}
-.btn.ghost{background:#fff;color:var(--orange)}
-.btn:focus-visible,.trip:focus-visible,.stop:focus-visible{outline:3px solid #ffd8a8;outline-offset:2px}
+.headmore{display:contents}
+.menubtn{display:none;margin-left:auto;font:800 14px var(--font);border:0;background:var(--soft);color:var(--ink);border-radius:14px;padding:0 16px;min-height:44px;cursor:pointer}
+.menubtn:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+.btn{font:800 15px var(--font);border:2px solid var(--ink);background:var(--mango);color:var(--ink);border-radius:999px;padding:8px 16px;cursor:pointer;min-height:44px}
+.btn:hover{filter:brightness(.97)}
+.btn.ghost{background:#fff;color:var(--ink)}
+.btn:focus-visible,.trip:focus-visible,.stop:focus-visible,.views button:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
 main{display:grid;grid-template-columns:380px 1fr;min-height:0}
 aside{border-right:1px solid var(--line);overflow-y:auto;min-height:0}
 #map{min-height:0;background:#f2efe9}
 .sect{padding:14px 16px;border-bottom:1px solid var(--line)}
 .sect h2{font-size:13px;color:var(--muted);font-weight:600;margin:0 0 8px}
 .trip{display:grid;grid-template-columns:10px 1fr;gap:10px;padding:10px;border-radius:10px;cursor:pointer;border:1px solid transparent}
-.trip:hover{background:var(--soft)}.trip.on{border-color:var(--route);background:#f3f0ff}
+.trip:hover{background:var(--soft)}.trip.on{border-color:var(--ink);background:#FFF6E0}
 .sw{width:10px;border-radius:5px}
 .trip b{display:block;font-weight:800}.trip small{color:var(--muted);display:block}
 .empty{color:var(--muted);padding:6px 2px}
-.views{display:flex;gap:4px;margin:0 0 10px}
-.views button{border:1px solid var(--line);background:#fff;border-radius:999px;padding:3px 12px;font:600 13px Figtree,sans-serif;color:var(--muted);cursor:pointer}
-.views button[aria-pressed=true]{background:var(--ink);color:#fff;border-color:var(--ink)}
+.views{display:flex;gap:4px;margin:0 0 12px;background:var(--soft);border-radius:999px;padding:4px}
+.views button{flex:1;border:2px solid transparent;background:none;border-radius:999px;padding:6px 10px;font:800 14px var(--font);color:var(--muted);cursor:pointer;min-height:40px}
+.views button[aria-pressed=true]{background:#fff;color:var(--ink);border-color:var(--ink)}
 .variants{margin:6px 0 0;padding-left:18px}.variants li{margin:4px 0}
-.hint{background:#fff4e6;border-radius:8px;padding:8px 10px;font-size:14px;margin-top:8px}
+.hint{background:#FFF6E0;border-radius:8px;padding:8px 10px;font-size:14px;margin-top:8px}
 .title{font-size:26px;font-weight:800;line-height:1.1;margin:0 0 6px}
 .chips{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
 .chip{background:var(--soft);border-radius:999px;padding:3px 10px;font-size:13px}
-.chip.sign{background:#fff4e6;color:#a63f05;font-weight:600}
+.chip.sign{background:#fff;border:2px solid var(--ink);color:var(--ink);font-weight:800}
 .grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:10px}
-.stat{background:var(--soft);border-radius:10px;padding:8px}
+.stat{background:var(--soft);border-radius:12px;padding:8px 10px}
 .stat b{display:block;font-size:18px;font-weight:800;white-space:nowrap}.stat small{color:var(--muted);font-size:13px}
-.bar{display:flex;height:8px;border-radius:4px;overflow:hidden;margin-top:10px;background:#ffe8cc}
+.bar{display:flex;height:8px;border-radius:4px;overflow:hidden;margin-top:10px;background:#FFE7B8}
 .bar i{background:var(--route)}
 .legend{font-size:13px;color:var(--muted);margin-top:4px}
 .stops{list-style:none;margin:8px 0 0;padding:0;position:relative}
@@ -54,23 +59,23 @@ aside{border-right:1px solid var(--line);overflow-y:auto;min-height:0}
 .dot{width:18px;height:18px;border-radius:50%;border:3px solid #fff;box-shadow:0 0 0 2px var(--route);margin-top:2px;position:relative;z-index:1}
 .stop b{font-weight:600}.stop small{display:block;color:var(--muted)}
 .note{color:var(--muted);font-size:13px;margin-top:8px}
-.drop{position:fixed;inset:0;background:rgba(95,61,196,.12);border:4px dashed var(--route);display:none;place-items:center;font:800 24px Figtree,sans-serif;color:var(--route);z-index:3000}
+.drop{position:fixed;inset:0;background:rgba(95,61,196,.12);border:4px dashed var(--route);display:none;place-items:center;font:800 24px var(--font);color:var(--route);z-index:3000}
 body.dragging .drop{display:grid}
-.leaflet-popup-content{font:13px Figtree,sans-serif}
+.leaflet-popup-content{font:13px var(--font)}
 .cloudbox{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px;color:var(--muted)}
-.cloudbox input{font:15px Figtree,sans-serif;padding:7px 9px;border:1px solid #cfd4de;border-radius:8px;width:220px}
+.cloudbox input{font:15px var(--font);padding:7px 9px;border:1px solid #cfd4de;border-radius:8px;width:220px}
 .cloudmsg{font-size:13px;color:var(--muted)}
 /* rider side: find a ride, route card */
 .goform label{font-size:13px;color:var(--muted);font-weight:600;display:block;margin:10px 0 4px}
 .gorow{display:flex;gap:6px;align-items:center}
-.gorow input{flex:1;font:15px Figtree,sans-serif;padding:9px 10px;border:1px solid #cfd4de;border-radius:10px}
-.gorow input:focus{outline:3px solid #ffd8a8;border-color:var(--orange)}
+.gorow input{flex:1;font:15px var(--font);padding:0 12px;height:48px;border:2px solid transparent;border-radius:12px;background:var(--soft);color:var(--ink)}
+.gorow input:focus{outline:none;border-color:var(--blue);background:#fff}
 .pin{flex:none;width:26px;height:26px;border-radius:50%;display:grid;place-items:center;color:#fff;font-weight:800;font-size:13px}
-.pin.a{background:#2f9e44}.pin.b{background:#c92a2a}
+.pin.a{background:var(--blue)}.pin.b{background:var(--red)}
 .btn.small{min-height:36px;padding:4px 10px;font-size:13px;flex:none}
-.option{border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-top:8px;cursor:pointer}
-.option:hover{background:var(--soft)}.option.on{border-color:var(--route);background:#f8f6ff;cursor:default}
-.option:focus-visible{outline:3px solid #ffd8a8;outline-offset:2px}
+.option{border:1px solid var(--line);border-radius:14px;padding:10px 12px;margin-top:8px;cursor:pointer}
+.option:hover{background:var(--soft)}.option.on{border:2px solid var(--ink);background:#FFF6E0;cursor:default}
+.option:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
 .ohead{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}.ohead>b{font-size:20px;font-weight:800}
 .ride{display:inline-block;background:#ede9fe;color:#4c2ea8;border-radius:6px;padding:1px 7px;font-size:13px;font-weight:600}
 .ride.second{background:#fff0e6;color:#a63f05}
@@ -80,22 +85,34 @@ body.dragging .drop{display:grid}
 .fresh i{flex:none;width:10px;height:10px;border-radius:50%;background:#2f9e44}.fresh.aging i{background:#f59f00}.fresh.old i{background:#adb5bd}
 .stop.sometimes .dot{background:#fff!important;box-shadow:0 0 0 2px var(--route),inset 0 0 0 2px #fff}
 .stop.sometimes b{font-style:italic}
-.tag{display:inline-block;font-size:11px;font-weight:700;color:#995c00;background:#fff3bf;border-radius:4px;padding:0 5px;margin-left:4px;vertical-align:1px}
+.tag{display:inline-block;font-size:11px;font-weight:700;color:#7A4D00;background:#FFE7B8;border-radius:4px;padding:0 5px;margin-left:4px;vertical-align:1px}
 .times{width:100%;border-collapse:collapse;font-size:14px}
 .times th{text-align:left;font-weight:400;padding:7px 8px 7px 0}.times td{text-align:right;white-space:nowrap}
 .times td small{display:block;color:var(--muted);font-size:12px}.times tr+tr{border-top:1px solid var(--line)}
-.goend{font:800 12px Figtree,sans-serif;color:#fff;border-radius:50%;width:24px;height:24px;display:grid;place-items:center;border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.35)}
-@media(max-width:760px){main{grid-template-columns:1fr;grid-template-rows:50vh auto}#map{order:-1}aside{border-right:0;overflow:visible}body{display:block}}
+.goend{font:800 12px var(--font);color:#fff;border-radius:50%;width:24px;height:24px;display:grid;place-items:center;border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.35)}
+@media(max-width:760px){main{grid-template-columns:1fr;grid-template-rows:52vh auto}#map{order:-1}body{display:block}
+  aside{border-right:0;overflow:visible;background:#fff;margin-top:-24px;border-radius:24px 24px 0 0;box-shadow:0 -4px 20px rgba(0,0,0,.12);position:relative;z-index:1000;padding-top:14px}
+  aside:before{content:"";position:absolute;top:8px;left:50%;width:40px;height:5px;margin-left:-20px;border-radius:3px;background:#D6D1C6}
+  header{flex-wrap:nowrap}
+  .menubtn{display:block}
+  .headmore{display:none;position:absolute;top:100%;left:0;right:0;background:#fff;padding:12px 16px 16px;box-shadow:0 10px 24px rgba(0,0,0,.14);flex-direction:column;align-items:flex-start;gap:12px}
+  body.menuopen .headmore{display:flex}
+  .headmore .sub{font-size:13px}
+  .cloudbox,.cloudbox form{width:100%}.cloudbox input{flex:1;width:auto}.cloudbox .btn{white-space:nowrap;flex:none}}
 </style>
 </head>
 <body>
 <header>
-  <div class="brand">Ruta<span>GO</span></div>
-  <div class="sub">Jeepney, UV Express and bus routes, recorded by riders · <a href="editor.html" style="color:var(--orange);font-weight:600">Route editor</a> · <a href="privacy.html" style="color:var(--muted)">Privacy</a></div>
+  <a class="brand" href="./" aria-label="RutaGO home"><span>RUTA GO</span></a>
+  <button type="button" class="menubtn" id="menubtn" aria-expanded="false" aria-controls="headmore">Menu</button>
+  <div class="headmore" id="headmore">
+  <div class="sub">Jeepney, UV Express and bus routes, recorded by riders · <a href="editor.html" style="color:var(--ink);font-weight:700">Route editor</a> · <a href="privacy.html" style="color:var(--muted)">Privacy</a></div>
   <span id="cloud" class="cloudbox"></span>
   <label class="btn" for="files">Open trip files</label>
   <input id="files" type="file" accept=".json,application/json" multiple hidden>
+  </div>
 </header>
+<script>document.getElementById('menubtn').addEventListener('click', function () { var o = document.body.classList.toggle('menuopen'); this.setAttribute('aria-expanded', String(o)); });</script>
 <main>
   <aside>
     <div class="sect"><div class="views" role="group" aria-label="Show"><button data-view="go" aria-pressed="true">Find a ride</button><button data-view="routes" aria-pressed="false">Routes</button><button data-view="trips" aria-pressed="false">Trips</button></div><div id="list"></div></div>
@@ -346,7 +363,7 @@ function renderDetail() {
 function sharing(t) {
   const c = cloud[t.id];
   if (!c) return '<p class="note">Not in RutaGO cloud yet. Send it from the RutaGO Mapper app, or sign in and upload it here.</p>';
-  const review = isAdmin ? ' <a href="review.html" style="color:var(--orange);font-weight:600">Review</a>' : '';
+  const review = isAdmin ? ' <a href="review.html" style="color:var(--ink);font-weight:700">Review</a>' : '';
   if (c.status === 'pending') return `<p class="note"><b style="color:#d9480f">Waiting for review</b>: RutaGO checks every trip before it is public.${review}</p>`;
   if (c.status === 'rejected') return `<p class="note"><b style="color:#c92a2a">Not approved</b>: this trip stays private.${review}</p>`;
   if (!isAdmin) return c.public
@@ -436,9 +453,9 @@ function renderRouteDetail() {
     ${me
       ? `<form id="reportform" data-key="${esc(r.key)}" data-title="${esc(r.title)}" class="goform">
         <label for="rkind">What changed?</label>
-        <select id="rkind" style="width:100%;font:15px Figtree,sans-serif;padding:8px;border:1px solid #cfd4de;border-radius:10px">${Object.entries(REPORT_KINDS).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}</select>
+        <select id="rkind" style="width:100%;font:15px var(--font);padding:8px;border:1px solid #cfd4de;border-radius:10px">${Object.entries(REPORT_KINDS).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}</select>
         <label for="rnote">Details (optional)</label>
-        <textarea id="rnote" maxlength="500" rows="3" placeholder="Where, and what you saw. E.g. “Turns at Shuster St now, not Quirino Ave.”" style="width:100%;font:15px Figtree,sans-serif;padding:8px;border:1px solid #cfd4de;border-radius:10px"></textarea>
+        <textarea id="rnote" maxlength="500" rows="3" placeholder="Where, and what you saw. E.g. “Turns at Shuster St now, not Quirino Ave.”" style="width:100%;font:15px var(--font);padding:8px;border:1px solid #cfd4de;border-radius:10px"></textarea>
         <button class="btn" style="margin-top:8px">Send report</button>
         <p class="note" id="rmsg">Only RutaGO's reviewers see your report. When 2 different riders report a route within 7 days, it's flagged for review.</p>
       </form>`
@@ -505,7 +522,7 @@ function useMyLocation() {
 function renderGo() {
   const el = document.getElementById('list');
   el.innerHTML = `<form class="goform" onsubmit="return false">
-    <h1 class="title" style="font-size:22px;margin-top:4px">Where are you going?</h1>
+    <h1 class="title" style="font-size:22px;margin-top:4px">Saan ka pupunta?</h1>
     <label for="gofrom">From</label>
     <div class="gorow"><span class="pin a">A</span><input id="gofrom" list="goplaces" autocomplete="off" placeholder="A place, or tap the map" value="${esc(goFrom ? goFrom.name : '')}"><button type="button" class="btn ghost small" id="gome">My location</button></div>
     <label for="goto">To</label>
@@ -573,7 +590,7 @@ function drawGo() {
       bounds.push(...g.path);
     });
   }
-  [[goFrom, 'A', '#2f9e44'], [goTo, 'B', '#c92a2a']].forEach(([p, t, c]) => {
+  [[goFrom, 'A', '#2F6FE4'], [goTo, 'B', '#E11B22']].forEach(([p, t, c]) => {
     if (!p) return;
     L.marker([p.lat, p.lon], { icon: L.divIcon({ className: '', html: `<div class="goend" style="background:${c}">${t}</div>`, iconSize: [24, 24], iconAnchor: [12, 12] }), keyboard: false })
       .bindPopup(esc(p.name)).addTo(goLayer);
